@@ -32,7 +32,7 @@ dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordina
 
 然后**完全退出并重新启动 DSH**（只刷新页面不够；Host 服务、preset、浏览器 bundle 都在启动时加载）。重启后：
 
-1. 打开「插件」页，应看到 `dsh-superagent-coordinator` 相关的 3 个顶层组件运行中；
+1. 打开「插件」页，应看到 `dsh-superagent-coordinator` 相关组件（Host 服务与两个 preset 行）已加载、无报错；
 2. 新建会话 → 模式菜单出现 **Superagent** 与 **SA 工作会话**；
 3. 选择 Superagent 新建会话，给一句开场（如 `准备接任务`）让会话落盘，输入框下方出现 **Superagent** 按钮；点开面板创建委托。
 

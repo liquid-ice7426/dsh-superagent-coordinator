@@ -58,7 +58,7 @@ node tools/install-profile.mjs --profile "<profile-dir>" --strict --json
 
 ## 3. 重启后确认
 
-1. 打开「插件」页：应看到本 bundle 的顶层组件（Host 服务 + 两个 preset 行）运行中，`superagent-tools` 作为 preset 子项为 active；
+1. 打开「插件」页：应看到本 bundle 的 Host 服务与两个 preset 行已加载、无报错（顶层组件以插件页实际列出为准），`superagent-tools` 作为 preset 子项为 active；
 2. 新建会话 → 模式菜单出现 **Superagent** 与 **SA 工作会话**；
 3. 选 **Superagent** 新建会话，发送一句开场（如 `准备接任务`）让会话落盘；输入框下方出现 **Superagent** 按钮；
 4. 打开面板，填写目标/验收标准/参与者/工作区/权限，点**创建委托**；SA 自动开始（GoalBar 出现，创建后无需再发消息启动）；
