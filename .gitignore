@@ -1,0 +1,16 @@
+# Dependencies and local DSH runtime
+node_modules/
+.pnpm-store/
+
+# Local test / E2E artifacts
+tmp/
+*.log
+*.tgz
+coverage/
+.DS_Store
+Thumbs.db
+
+# Local environment
+.env
+.env.*
+.dsh/
