@@ -286,13 +286,13 @@ assert.equal(internal.filterCandidates(candidates, "gamma", internal.ALL_WORKSPA
 
 assert.equal(internal.validateCaseForm({ selected: [], objective: "x" }), null, "0 targets is valid when SA may create work sessions");
 assert.equal(internal.validateCaseForm({ selected: [], objective: "x", allowCreate: false }), "form.validation.targetsOrCreate");
-assert.equal(internal.validateCaseForm({ selected: ["a", "b", "c", "d", "e"], objective: "x" }), "form.validation.maxTargets");
+assert.equal(internal.validateCaseForm({ selected: Array.from({ length: 17 }, (_, index) => `s${index}`), objective: "x" }), "form.validation.maxTargets");
 assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "  " }), "form.validation.objective");
-assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "x".repeat(2001) }), "form.validation.objectiveLong");
-assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "x", constraints: "y".repeat(4001) }), "form.validation.constraintsLong");
+assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "x".repeat(32001) }), "form.validation.objectiveLong");
+assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "x", constraints: "y".repeat(100001) }), "form.validation.constraintsLong");
 assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "agenda" }), null);
-assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "agenda", acceptance: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine" }), "form.validation.acceptanceMax");
-assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "agenda", acceptance: `ok\n${"z".repeat(401)}` }), "form.validation.acceptanceLong");
+assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "agenda", acceptance: Array.from({ length: 25 }, (_, index) => `c${index}`).join("\n") }), "form.validation.acceptanceMax");
+assert.equal(internal.validateCaseForm({ selected: ["a"], objective: "agenda", acceptance: `ok\n${"z".repeat(4001)}` }), "form.validation.acceptanceLong");
 assert.equal(internal.validateCaseForm({ selected: [], objective: "agenda", allowCreate: false, acceptance: "one\ntwo" }), "form.validation.targetsOrCreate");
 
 assert.equal(internal.visibleForState({ ok: true, self: { isSuperagent: true }, role: "superagent", case: null }), true);
@@ -577,12 +577,12 @@ const secHandlers = (spies = {}) => ({ ...handlers, ...spies });
 	assert.ok(textOf(danger).includes("危险权限"));
 	const badAcceptance = internal.SuperagentPanelView({
 		state: superState, sessionId: "sa", t: tzh,
-		form: { ...baseForm, objective: "Ship a plan", acceptance: "a\nb\nc\nd\ne\nf\ng\nh\ni" }, error: "", busy: false, handlers: secHandlers(),
+		form: { ...baseForm, objective: "Ship a plan", acceptance: Array.from({ length: 25 }, (_, index) => `c${index}`).join("\n") }, error: "", busy: false, handlers: secHandlers(),
 	});
 	const badNodes = nodesOf(badAcceptance);
-	assert.equal(findData(badNodes, "data-sa-create").props.disabled, true, "more than 8 acceptance lines blocks create");
+	assert.equal(findData(badNodes, "data-sa-create").props.disabled, true, "more than 24 acceptance lines blocks create");
 	assert.ok(findData(badNodes, "data-sa-form-validation", "acceptance"));
-	assert.ok(textOf(badAcceptance).includes("验收标准最多 8 条"));
+	assert.ok(textOf(badAcceptance).includes("验收标准最多 24 条"));
 	const noWs = internal.SuperagentPanelView({
 		state: { ...superState, workspaces: [], self: { ...superState.self, workspaceId: "", cwd: "", workspace: "" } }, sessionId: "sa", t: tzh,
 		form: { ...baseForm, objective: "Ship a plan" }, error: "", busy: false, handlers: secHandlers(),
@@ -916,7 +916,7 @@ assert.ok(textOf(dockTarget).includes("Superagent 委托"));
 	assert.ok(textOf(view).includes("Alpha"));
 	assert.ok(textOf(view).includes("Beta"));
 	assert.ok(!textOf(view).includes("Gamma"), "non-selectable candidate must be hidden");
-	assert.ok(textOf(view).includes("已选 0/4 个用户会话"), "0 targets are allowed when SA may create work sessions");
+	assert.ok(textOf(view).includes("已选 0/16 个用户会话"), "0 targets are allowed when SA may create work sessions");
 	assert.ok(textOf(view).includes("可为空"), "select hint explains the 0-target rule");
 	assert.ok(!/\{[a-z]+\}/.test(textOf(view)), "no raw {placeholder} should remain in rendered copy");
 	const createBefore = findData(nodes, "data-sa-create");
@@ -934,7 +934,7 @@ assert.ok(textOf(dockTarget).includes("Superagent 委托"));
 	const readyNodes = nodesOf(ready);
 	const createReady = findData(readyNodes, "data-sa-create");
 	assert.equal(createReady.props.disabled, false);
-	assert.ok(textOf(ready).includes("已选 1/4 个用户会话"));
+	assert.ok(textOf(ready).includes("已选 1/16 个用户会话"));
 	assert.equal(findData(readyNodes, "data-sa-allow-create").props.checked, true);
 
 	const busy = internal.SuperagentPanelView({
@@ -1485,7 +1485,7 @@ async function runLiveComponentChecks() {
 		await flush();
 		tree = treeOf("overlay");
 		assert.ok(dataNode(tree, "data-sa-form"), "panel opens on the form");
-		assert.ok(textOf(tree).includes("已选 0/4 个用户会话"), "interpolated hint in live render");
+	assert.ok(textOf(tree).includes("已选 0/16 个用户会话"), "interpolated hint in live render");
 		assert.equal(activeTimers(4000).length, 1, "overlay opens one 4s poll timer");
 
 		let search = findNode(tree, (node) => node.type === "input" && node.props.type === "search");

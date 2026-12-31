@@ -1,7 +1,7 @@
 {
   "name": "dsh-superagent-coordinator",
-  "version": "0.2.2",
-  "description": "Superagent secretary mode for DeepSeek Harness: a user-delegated secretary Session coordinates selected existing Sessions and SA-created work Sessions in a chosen workspace, keeps working until an acceptance checklist is met with evidence, and hands results to the user for acceptance.",
+  "version": "0.2.3",
+  "description": "Superagent secretary mode for DeepSeek Harness: an outcome-owning delegate Session reuses existing Sessions and creates owner work Sessions in a chosen workspace, works without cost/token/word/round budgets, and hands evidence-backed results to the user for acceptance.",
   "icon": "./icon.svg",
   "type": "module",
   "main": "./lib/index.js",

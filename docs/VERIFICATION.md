@@ -8,9 +8,9 @@
 
 | 套件 | 结果 | 覆盖 |
 |---|---|---|
-| `test/util.test.mjs` | **18/18** | 预算/护栏纯函数、hash、证据校验、ref/title、`boundMessages`（可 Infinity）、`formatReportMessage` 全文信封、`formatOutboundMessage` 报告提示 |
+| `test/util.test.mjs` | **18/18** | 预算/护栏纯函数（v0.2.3 新常量：16 目标/worker、24×4000 criteria、1,000,000 默认轮次/上限 1e9、wait 60 分钟）、hash、证据校验、ref/title（W1..W16）、`boundMessages`（可 Infinity）、`formatReportMessage` 全文信封、`formatOutboundMessage` 报告提示 |
 | `test/report-tools.test.mjs` | **4/4** | 真实 DSH `AgentToolRegistry`/`defineTool`：per-Agent 工具作用域、参与者变更事件、prompt section 作用域、缺少 seams 时优雅跳过 |
-| `test/host.integration.mjs` | **526/526** | legacy 回归、秘书 createCase/goal、12 工具参数/错误矩阵、交付证据矩阵、worker 创建/权限/失败清理/manage、所有权/add/remove/revoke、startup reconcile、watchdog/GoalBar、upgradeCase、12 工具注册、主动回报/全文读取（20k 报告原文、12k 回复全文、报告唤醒等待、非参与者/终态拒绝、worker 报告）、`sessionLinks`/`noteSessionsDeleted` 删除联动 |
+| `test/host.integration.mjs` | **526/526** | legacy 回归、秘书 createCase/goal、12 工具参数/错误矩阵、交付证据矩阵、worker 创建/权限/失败清理/manage、所有权/add/remove/revoke、startup reconcile、watchdog/GoalBar、upgradeCase、12 工具注册、主动回报/全文读取（20k 报告原文、12k 回复全文、报告唤醒等待、非参与者/终态拒绝、worker 报告）、`sessionLinks`/`noteSessionsDeleted` 删除联动；v0.2.3 放宽断言（>16 targets、>24 criteria/4001 字、>200k plan、20000 字 send 接受、W17 上限、100 artifacts/unresolved、wait clamp 3,600,000、stall 10 轮、新默认 policy/maxGoalRounds） |
 | `test/client.smoke.mjs` | 通过 | 客户端 bundle 语法/无 DSH client 私包导入、13 Remote 透传、slot/文案/视图/实时状态/无远程模式 |
 
 ## 2. 隔离真实页面 E2E
@@ -21,7 +21,7 @@
 node test/host.e2e.mjs --port 51640 --results tmp/e2e
 ```
 
-结果：**156/156 checks、0 fail、49 张截图**（旧回归/装配 **87** + v0.2 专项 **69**）。唯一 warning：旧流 UI 的 `HASH_MISMATCH` 错误提示路径未被 E2E 触发（错误 hash 在 RPC 层被拒且状态不变已由断言覆盖；UI 通用错误渲染由 client smoke 覆盖）。
+结果（v0.2.3 本轮，2026-12-31）：**156/156 checks、0 fail、49 张截图**（旧回归/装配 **87** + v0.2 专项 **69**）。唯一 warning：旧流 UI 的 `HASH_MISMATCH` 错误提示路径未被 E2E 触发（错误 hash 在 RPC 层被拒且状态不变已由断言覆盖；UI 通用错误渲染由 client smoke 覆盖）。首次运行暴露并修复了一个真实配置错误：worker `tool-result-pruner` 的 `headChars + marker + tailChars` 超过 `thresholdChars` 导致 preset broken；改为 4,000,000 / 2,500,000 / 1,000,000 后重跑通过。
 
 E2E 使用真实 DSH Host + 真实 Web UI + 无头 Edge，覆盖：
 
@@ -29,6 +29,7 @@ E2E 使用真实 DSH Host + 真实 Web UI + 无头 Edge，覆盖：
 - 秘书模式真实 UI 建案（0 目标 / 验收标准 / 允许自建 / 工作区 / 权限）、Goal 首轮与 GoalBar、owner `createWorker` 真实创建（preset / 权限投影 / 标题 / 首轮 `agent-message` / workspace-write 与 danger-full-access）；
 - seeded 交付、退回修改、验收通过、拒绝、暂停/继续、escalation / input_required / stalled / interrupted、旧案升级、add/remove、删除联动场景（通过 Host 方法/账本）；
 - **真实 Host 工具挂载**：读取 worker 会话日志的 `request/header`，确认 worker 工具表含 `superagent_report`（13 个工具）且 SA 工具表不含（12 个 SA 工具）；
+- **v0.2.3 配置/限制**：真实 Host 成功加载新的 worker preset（大 `tool-result-pruner` 阈值、`agent-instructions` 1MB）且无 broken preset；SA/worker persona 新文本随 preset 加载；表单 0/16 与 24×4000 上限由 client smoke 与真实页面建案流程覆盖（E2E 建案路径仍使用 API 默认新 policy）。
 - 截图/Failure 证据输出到 `--results` 指定目录（不进入版本库）。
 
 ## 3. 未验证 / 限制
@@ -46,8 +47,9 @@ E2E 不调用真实模型（无凭据；模型回合按预期 `MISSING_CREDENTIA
 ## 4. 关键验证事实
 
 - 20,000 字 `superagent_report` 原文完整进入 Case、审计 `chars=20000`、发给 SA 的 agent-message 含全文；`status` 首次返回未读全文、二次不重复。
-- 12,000+ 字目标回复经 `superagent_wait` / `superagent_read` 全文返回（`truncated:false`）；`read` 支持 `after_seq` 与 `limit` 1–20。
+- 12,000+ 字目标回复经 `superagent_wait` / `superagent_read` 全文返回（`truncated:false`）；`read` 支持 `after_seq` 与 `limit` 1–200（默认 20；v0.2.3）。
+- v0.2.3：20,000 字 `superagent_send` 消息不再被 `MESSAGE_TOO_LONG` 拒绝；目标/worker 上限 16、`maxGoalRounds` 默认 1,000,000、验收 24×4000；`superagent_wait` 请求超时 3,600,000ms 被正确 clamp；旧 Case 的 policy 保留旧值（4/4/100）由专门断言覆盖。
 - 报告到达时进行中的 `wait` 立即返回 `earlyReport:true` + 全文，目标等待被 abort、pending 保留；`status`/`read` 返回报告；非参与者/空文本/非法 kind/无 caller/终态 Case 被拒绝，Case 撤销后 eligibility 同步撤回。
 - 真实 Host 中 per-Agent 挂载生效（worker 有 `superagent_report`，SA 没有）；Case 结束/参与者移出后按 eligibility 撤回。
 
-（v0.2.2 的详细开发验收记录含环境快照与本地路径，不随仓库分发；本文件是面向公开发布的验证摘要。）
+（v0.2.2/v0.2.3 的详细开发验收记录含环境快照与本地路径，不随仓库分发；本文件是面向公开发布的验证摘要。）

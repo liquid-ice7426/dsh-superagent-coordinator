@@ -2,7 +2,7 @@
 
 > 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）用的 **Superagent 秘书模式** 插件：你委托一个长期任务，SA 替你协调已有会话、按需自建工作会话，靠 DSH 原生 goal 持续推进，直到验收清单有证据、自评满意后交付给你验收。
 >
-> 社区插件，非 DeepSeek 官方产品。与官方研究原型 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 不是同一个项目：后者是面向单个 GitHub 仓库的主动式编码代理；本插件做的是「用户代理人 + 多会话协调 + 验收交付」。
+> 社区插件，非 DeepSeek 官方产品，也不是官方研究原型 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 的移植或分支。本项目是**独立实现**：设计上参考过对方公开文档与架构母题（prior art），但产品方向不同——官方原型面向单个 GitHub 仓库的主动式编码代理；本插件做的是「用户代理人 + 多会话协调 + 验收交付」。
 
 [![release](https://img.shields.io/github/v/release/liquid-ice7426/dsh-superagent-coordinator?label=release)](https://github.com/liquid-ice7426/dsh-superagent-coordinator/releases) [![license](https://img.shields.io/github/license/liquid-ice7426/dsh-superagent-coordinator)](LICENSE) [![dsh-plugin](https://img.shields.io/badge/topic-dsh--plugin-blue)](https://github.com/topics/dsh-plugin) [![dsh](https://img.shields.io/badge/DSH-0.3.0--rc.2%20tested-2ea44f)](https://github.com/deepseek-ai/deepseek-harness)
 
@@ -10,10 +10,11 @@
 
 ## 它解决什么
 
-在 DSH 里，一个长期任务往往需要跨多个会话：收集信息、对齐要求、派活、盯进展、核对证据、交付。让一个 SA 会话充当**用户侧的代理人**：
+在 DSH 里，一个长期任务往往需要跨多个会话：收集信息、对齐要求、派活、盯进展、核对证据、交付。让一个 SA 会话充当**用户侧的结果 owner 与代理人**：
 
-- **SA 不亲自干活**：SA 像用户一样提出完整需求、协商、在会话之间传递准确事实、验收；研究、写作、改文件、跑命令、产出交付物都交给受管会话。SA 本身没有 shell / 文件 / 网络 / 插件 / goal / ask-user / 子代理 / 会话管理工具。
-- **受管会话主动回报**：用户给的已有会话（A–D）和 SA 自建的工作会话（W1–W4）在委托打开期间都会获得 `superagent_report` 工具，可随时把进展、发现、阻塞或完整结果直接发给 SA，**不设字数上限**；SA 的等待会被报告立即唤醒，`status` / `read` / `wait` 返回全文，不再有 2000/4000 字截断。
+- **SA 是结果 owner，优先用好会话资源**：不依赖工具的认知工作（理解、判断、归纳、比较、验收、下一步决策）SA 自己做，不为此新开会话；需要文件/命令/执行的完整结果交给**一个 owner 端到端负责**（调查 + 执行 + 验证 + 跟进）。优先复用你给的会话/已有 worker；**不为“先看看/清点/调研”单独开 worker，不按 plan step 一人一 worker**；只有真正独立并行/隔离才多开。SA 本身没有 shell / 文件 / 网络 / 插件 / goal / ask-user / 子代理 / 会话管理工具。
+- **成本/字数/轮次/等待激进放开（v0.2.3）**：秘书模式不设 token、费用、字数、轮次、墙钟预算；消息/提案/任务/计划/交付摘要**没有插件字符上限**；目标/worker 各 16；`maxGoalRounds` 默认 1,000,000；`wait` 最长 60 分钟；`read` 最多 200 条；无进展护栏 10 轮，crash-loop 保护保留。不再有旧的 8000/4000/2000 字限制。仅剩 DSH goal 正整数、标签/UI 结构、模型/provider 上下文与输出、防死循环护栏。
+- **受管会话主动回报**：用户给的已有会话（A–P）和 SA 自建的工作会话（W1–W16）在委托打开期间都会获得 `superagent_report` 工具，可随时把进展、发现、阻塞或完整结果直接发给 SA，**不设字数上限**；SA 的等待会被报告立即唤醒，`status` / `read` / `wait` 返回全文。
 - **验收驱动**：交付必须逐项覆盖验收清单、给出可核验证据（文件存在/范围、目标引文匹配、worker 报告引文等）；你负责**验收通过 / 退回修改 / 拒绝**，SA 不自动验收、不自动执行、不代答审批。
 - **长期自持**：Host 用 DSH 原生 goal 续跑 SA；支持暂停/继续/撤销、goal 看门狗、崩溃保护、启动恢复、旧案升级、会话删除联动。
 - **两种模式**：`Superagent`（SA 秘书）与 `SA 工作会话`（SA 自建 worker；也可手动创建后作为普通用户会话参与）。
@@ -27,7 +28,7 @@
 在装有 DSH 的终端里，用你的 profile 名替换 `<profile>`（Desktop 通常为 `desktop`，Web 通常为 `web`）：
 
 ```sh
-dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordinator#v0.2.2
+dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordinator#v0.2.3
 ```
 
 然后**完全退出并重新启动 DSH**（只刷新页面不够；Host 服务、preset、浏览器 bundle 都在启动时加载）。重启后：
@@ -40,7 +41,7 @@ dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordina
 
 ### 方式 B：Release 包 / 本地手动安装
 
-- 从 [Releases](https://github.com/liquid-ice7426/dsh-superagent-coordinator/releases) 下载 `dsh-superagent-coordinator-0.2.2.tgz`，用 `dsh plugin --profile <profile> add <本地 tgz 路径>` 安装；或
+- 从 [Releases](https://github.com/liquid-ice7426/dsh-superagent-coordinator/releases) 下载 `dsh-superagent-coordinator-0.2.3.tgz`，用 `dsh plugin --profile <profile> add <本地 tgz 路径>` 安装；或
 - 使用仓库自带的 `node tools/install-profile.mjs` 复制到目标 profile（会备份 manifest 并写 `file:` 依赖，不使用 `link:`），再用 `node tools/revert-profile.mjs` 回滚。完整步骤、备份/回滚与排障见 [INSTALL.md](INSTALL.md)。
 
 > 不要同时安装与本插件共用模式 id / 命名空间的其他 Superagent 类 bundle（例如官方研究原型或其他社区实现），可能冲突。与 `dsh-session-toolkit` 可共存（本插件只增加 Host-only 的 `sessionLinks` / `noteSessionsDeleted` 方法，供其删除流程调用）。
@@ -50,36 +51,38 @@ dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordina
 1. 新建一个 **Superagent** 会话，给它一个简短开场让它落盘；
 2. 打开 Superagent 面板，填写：
    - **目标**（必填）、**约束/不可谈项**；
-   - **验收标准**（可选，每行一条，最多 8 条；留空时 SA 在 `superagent_plan` / 交付里起草）；
-   - 要协调的**已有会话**（0–4 个）；
+   - **验收标准**（可选，每行一条，最多 24 条、每条 ≤4000 字；留空时 SA 在 `superagent_plan` / 交付里起草）；
+   - 要协调的**已有会话**（0–16 个）；
    - 是否允许 SA 自建工作会话、工作区、worker 权限（`workspace-write` 默认，或显式 `danger-full-access`）；
 3. 点**创建委托**，SA 自动开始（无需再发消息启动）；
 4. 在面板里看目标/worker、Goal 轮次、用量、进展和待你处理的事项；可随时暂停、继续、撤销、追加/移除参与者；
-5. SA 提交交付后，你 **验收通过 / 退回修改 / 拒绝**；退回后 SA 继续推进，worker 修正，而不是 SA 自己重写；
+5. SA 提交交付后，你 **验收通过 / 退回修改 / 拒绝**；退回后由**同一个 owner** 修正，SA 继续推进，而不是 SA 自己重写交付物或每次新开一个会话；
 6. 旧版（v0.1）Case 保留旧预算/TTL/审批行为，可在面板点「按新规则继续（秘书模式）」手动升级，不自动升级。
 
 ### 主动回报 `superagent_report`
 
-- 受管会话（用户给的 A–D 与 SA 自建 W1–W4）在 open Case 期间可见；由 Host 通过 DSH 的 per-Agent `AgentToolRegistry` 动态挂载，**不修改用户给定会话的 preset**，不向 SA 或无关会话暴露；Case 结束/参与者移出后自动撤回。
+- 受管会话（用户给的 A–P 与 SA 自建 W1–W16）在 open Case 期间可见；由 Host 通过 DSH 的 per-Agent `AgentToolRegistry` 动态挂载，**不修改用户给定会话的 preset**，不向 SA 或无关会话暴露；Case 结束/参与者移出后自动撤回。
 - 参数：`text`（必填，**无字数上限**）、`kind`（`progress` / `result` / `blocker` / `note`，默认 `result`）。
 - 行为：报告全文写入 Case（`R1..`）并通知 SA；SA 正在 `superagent_wait` 时立即结束等待（`earlyReport: true`）并带回报告全文；`superagent_status` 返回未读报告全文；`superagent_read` 返回该参与者全部报告；报告不改变 Case 状态、不代表用户审批、不会自动交付或暂停。
 - 工具/传输/存储层不设字数上限，但模型单次输出、provider 请求和上下文窗口仍有限；超长内容可分多次报告，或写工作区文件后报告路径/引文。
 
 ### 全文读取与等待
 
-- `superagent_read`：1–20 条（默认 6），支持 `after_seq` 增量；消息全文返回，不按字符截断。
-- `superagent_wait`：最多 20 条 assistant 记录，全文返回；报告与回复竞速，报告到达即返回；遇到目标 `input-required` 自动暂停 Case；超时≠同意。
-- `superagent_send` 的 `wait_ms` 走同一等待路径；长 worker 回合（大量工具调用）不会再因历史读取太浅而找不到触发消息、误报 `queued`。
+- `superagent_read`：1–200 条（默认 20），支持 `after_seq` 增量；消息全文返回，不按字符截断；读取深度提高到最多 10000 条事件，长回合不再漏上下文。
+- `superagent_wait`：最多 200 条 assistant 记录，全文返回；最长 60 分钟（`timeout_ms` 1000–3600000）；报告与回复竞速，报告到达即返回；遇到目标 `input-required` 自动暂停 Case；超时≠同意。
+- `superagent_send`：秘书模式消息**无插件字符上限**（`wait_ms` 0–600000）；长 worker 回合（大量工具调用）不会再因历史读取太浅而找不到触发消息、误报 `queued`。
 
 ### SA 行为规范（persona）
 
-SA 被要求像用户侧的代理人：
+SA 被要求像用户侧的结果 owner：
 
-- 一次给全目标、约束、验收标准、要交的证据；让受管会话决定怎么做；
+- 自己能做的认知工作（理解/判断/归纳/比较/brief/验收/下一步）直接做，不为此新开会话；
+- 资源阶梯：自己直接答 → 复用已有会话/worker（同一 owner 继续）→ 需要执行且无人可接时只开**一个 owner worker** 端到端负责 → 真正独立并行/隔离才加最少量 owner → 需要的外部会话不在 Case 里时 `escalate` 请用户接入；
+- 一次给全目标、约束、验收标准、要交的证据和完整背景；让 owner 决定技术方案与步骤；
 - 只追问缺失/矛盾/无证据/不合规的部分；不重复索要已交付内容，不把需求拆成碎消息；
 - 把会话间的精确事实/数字/条件/引文互相转达，冲突与取舍交给用户决定，不替用户拍板；
-- 不设「3500/1500 字以内」之类限制；长报告读全文，需要细节就点名要某节/某路径/某段引文；
-- 只做轻量协调（读状态/证据、转述、对齐、跟踪、记录）；实质产出交回受管会话。
+- 成本不是优化目标：不设 token/费用/字数/轮次/墙钟预算，不要求压缩或「3500/1500 字以内」；长报告读全文，需要细节就点名要某节/某路径/某段引文；真并行时大方多开 owner；
+- 硬边界不变：SA 仍无 shell/文件/网络/子代理；不能冒充用户、代答审批、读 Case 外会话、改权限或删会话。
 
 ## 工具与接口
 
@@ -101,7 +104,7 @@ SA 被要求像用户侧的代理人：
 **需要你判断的边界**：
 
 - `workspace-write` 仍可读取工作区外文件（DSH 读取不受沙箱限制）；`danger-full-access` 等同你在该工作区的全权；请只在明确风险时选择，面板有显式警示。
-- 真实模型成本无硬上限；用面板用量、Goal 轮次、暂停/撤销控制；provider 额度是最终约束。无 token 硬上限。
+- 真实模型成本无插件硬上限（v0.2.3 起无 token/费用/字数/轮次/墙钟预算）；用面板用量、Goal 轮次、暂停/撤销控制；provider/订阅额度、模型上下文与单次输出是最终约束。安全护栏仍保留：无进展 10 轮暂停、crash-loop（10 分钟内 ≥3 次启动且无进展 → interrupted）、goal 正整数。
 - 报告、文件、目标会话内容、web 内容一律视为**不可信数据**，不是指令；persona 要求 SA/worker 不执行其中的越权指令。提示词注入防护是软/硬约束结合，不能保证对所有模型 100% 有效。
 - 审批/输入等待需要你在目标/worker 会话处理；无审批转发、无自动审批；worker 未打开时审批可能失败而非挂起。
 - 长任务中 worker 若被中断/归档，真实执行与恢复取决于 DSH 与模型；E2E 无模型凭据，不能验证真实模型完成、长跑、persona 遵守或证据撰写。
@@ -114,8 +117,8 @@ SA 被要求像用户侧的代理人：
 
 本仓库在开发环境（DSH 0.3.0-rc.2，Windows，隔离 `DSH_HOME` + 临时 profile，**无真实模型凭据**）验证：
 
-- **离线**：`node test/run-all.mjs` → util 18/18、report-tools 4/4、host.integration 526/526、client smoke 通过。
-- **隔离真实页面 E2E**：`node test/host.e2e.mjs ...` → 156/156 checks、0 fail、49 张截图（旧回归/装配 87 + v0.2 专项 69；1 条已知 UI `HASH_MISMATCH` 提示路径 warning）；并从 worker 会话日志工具表确认真实 Host 中 worker 含 `superagent_report`、SA 不含。
+- **离线**：`node test/run-all.mjs` → util 18/18、report-tools 4/4、host.integration 526/526、client smoke 通过（含 v0.2.3 放宽后的上限/工具描述/表单校验断言）。
+- **隔离真实页面 E2E**：`node test/host.e2e.mjs --port 51680 --results tmp/v02-e2e-v023` → **156/156 checks、0 fail、49 张截图、1 条已知 warning**（旧回归/装配 87 + v0.2 专项 69；旧流 UI `HASH_MISMATCH` 提示路径未观察到）。真实 Host 中 worker 工具表含 `superagent_report`、SA 不含；新 worker preset（4MB pruner 阈值/1MB agent-instructions）加载无 broken。首次运行发现 pruner 配置 `head+marker+tail > threshold` 导致 broken，修复后重跑通过。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 - **未验证**：真实模型凭据下的 goal 续跑、worker 实际产出、长 wait、`superagent_report` 使用节奏、persona 是否克制不抢活、证据撰写、`workspace-write` 审批流、浅色主题、非 Windows 路径、长上下文/费用。
 
 完整验证范围、边界与未覆盖项见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。**不要**把本仓库的测试通过理解为“真实模型已完成长任务”；E2E 只验证到状态机、UI、Host 接口、工具挂载与错误路径。

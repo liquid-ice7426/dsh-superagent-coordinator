@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Superagent secretary",
-    "description": "Adds the Superagent secretary mode and panel. A user-delegated secretary accepts long-running tasks, coordinates the sessions you pick and the work sessions it creates in your chosen workspace, and keeps working until the acceptance checklist is backed by evidence, then delivers for your acceptance; SA itself has no shell, filesystem or approval authority."
+    "description": "Adds the Superagent secretary mode and panel. A user-delegated outcome owner reuses existing sessions first, creates owner work sessions when needed, works without cost/token/word/round budgets, and keeps going until the acceptance checklist is backed by evidence, then delivers for your acceptance; SA itself has no shell, filesystem or approval authority."
   }
 }

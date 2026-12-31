@@ -174,18 +174,18 @@ test('hashes bind the agreement text and accepted set', () => {
 test('legacy budgets and TTL stay unchanged while secretary guardrails are separate', () => {
   assert.equal(CASE_TTL_MS, 2 * 60 * 60 * 1000);
   assert.deepEqual({ ...DEFAULT_BUDGET }, { maxRounds: 3, maxMessages: 12, maxMessagesPerTarget: 5, messageMaxChars: 4000 });
-  assert.equal(MAX_TARGETS, 4);
-  assert.equal(SECRETARY_MESSAGE_MAX_CHARS, 8000);
-  assert.equal(MAX_GOAL_ROUNDS_DEFAULT, 100);
-  assert.equal(MAX_GOAL_ROUNDS_LIMIT, 1000);
-  assert.equal(MAX_WORKERS, 4);
-  assert.equal(MAX_CRITERIA, 8);
-  assert.equal(MAX_CRITERIA_CHARS, 400);
-  assert.equal(STALL_ROUNDS, 3);
+  assert.equal(MAX_TARGETS, 16);
+  assert.equal(SECRETARY_MESSAGE_MAX_CHARS, Infinity);
+  assert.equal(MAX_GOAL_ROUNDS_DEFAULT, 1_000_000);
+  assert.equal(MAX_GOAL_ROUNDS_LIMIT, 1_000_000_000);
+  assert.equal(MAX_WORKERS, 16);
+  assert.equal(MAX_CRITERIA, 24);
+  assert.equal(MAX_CRITERIA_CHARS, 4000);
+  assert.equal(STALL_ROUNDS, 10);
   assert.equal(CRASH_LOOP_MAX_ATTEMPTS, 3);
   assert.equal(CRASH_LOOP_WINDOW_MS, 10 * 60 * 1000);
   assert.equal(WAIT_DEFAULT_MS, 300000);
-  assert.equal(WAIT_MAX_MS, 600000);
+  assert.equal(WAIT_MAX_MS, 3600000);
   assert.equal(LEGACY_WAIT_DEFAULT_MS, 20000);
   assert.equal(LEGACY_WAIT_MAX_MS, 30000);
   assert.equal(WORKER_PRESET, 'superagent-worker');
@@ -200,16 +200,18 @@ test('modeOf treats missing or unknown modes as legacy negotiation', () => {
   assert.equal(modeOf({ mode: 'secretary' }), 'secretary');
 });
 
-test('clampGoalRounds keeps the goal-round circuit breaker within 1..1000', () => {
-  assert.equal(clampGoalRounds(undefined), 100);
-  assert.equal(clampGoalRounds(null), 100);
-  assert.equal(clampGoalRounds('7'), 100);
+test('clampGoalRounds defaults to an effectively unlimited round count and only clamps to a positive integer', () => {
+  assert.equal(clampGoalRounds(undefined), 1_000_000);
+  assert.equal(clampGoalRounds(null), 1_000_000);
+  assert.equal(clampGoalRounds('7'), 1_000_000);
   assert.equal(clampGoalRounds(0), 1);
   assert.equal(clampGoalRounds(-5), 1);
   assert.equal(clampGoalRounds(7.9), 7);
   assert.equal(clampGoalRounds(1), 1);
   assert.equal(clampGoalRounds(1000), 1000);
-  assert.equal(clampGoalRounds(1001), 1000);
+  assert.equal(clampGoalRounds(1001), 1001);
+  assert.equal(clampGoalRounds(1_000_000_000), 1_000_000_000);
+  assert.equal(clampGoalRounds(1_000_000_001), 1_000_000_000);
   assert.equal(clampGoalRounds(5, 24), 5);
 });
 
@@ -220,20 +222,20 @@ test('goalObjectiveFor binds Case id, objective and constraints', () => {
   const plain = goalObjectiveFor({ id: 'C-2', objective: '仅目标' });
   assert.equal(plain, '[Case C-2] 仅目标');
   assert.ok(!plain.includes('Constraints:'));
-  const long = goalObjectiveFor({ id: 'C-3', objective: 'x'.repeat(5000) });
-  assert.ok(long.length <= 2001, `length=${long.length}`);
-  assert.ok(long.endsWith('…'));
+  const long = goalObjectiveFor({ id: 'C-3', objective: 'x'.repeat(5000), constraints: 'y'.repeat(1000) });
+  assert.equal(long.length, '[Case C-3] '.length + 5000 + '\nConstraints: '.length + 1000);
+  assert.ok(long.endsWith('y'));
 });
 
-test('worker refs are W1..W4 and titles follow [SA] C-<suffix> · <purpose>', () => {
-  assert.deepEqual([1, 2, 3, 4].map(workerRef), ['W1', 'W2', 'W3', 'W4']);
+test('worker refs are W1..W16 and titles follow [SA] C-<suffix> · <purpose>', () => {
+  assert.deepEqual([1, 4, 16].map(workerRef), ['W1', 'W4', 'W16']);
   assert.equal(workerTitleFor('C-20261225-123456-abcd', '调研回滚脚本'), '[SA] C-56abcd · 调研回滚脚本');
   assert.equal(workerTitleFor('C-1', '短'), '[SA] C-00C1 · 短');
   // Deterministic: digits/letters of the Case id only, last 6 chars.
   assert.equal(workerTitleFor('C-20261225-123456-abcd', '调研回滚脚本'), workerTitleFor('C-20261225-123456-abcd', '调研回滚脚本'));
-  // Purpose is trimmed, truncated to 80 code points, whole title capped at 120.
-  const long = workerTitleFor('C-20261225-123456-abcd', `  ${'x'.repeat(100)}  `);
-  assert.ok(long.length <= 120, `length=${long.length}`);
+  // Purpose is trimmed, truncated to 160 code points, whole title capped at 200.
+  const long = workerTitleFor('C-20261225-123456-abcd', `  ${'x'.repeat(300)}  `);
+  assert.ok(long.length <= 200, `length=${long.length}`);
   assert.ok(long.startsWith('[SA] C-56abcd · '));
   assert.ok(long.endsWith('…'));
   assert.ok(long.length > 80);

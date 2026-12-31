@@ -16,19 +16,19 @@
 ### 2.1 DSH 插件命令（推荐）
 
 ```sh
-dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordinator#v0.2.2
+dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordinator#v0.2.3
 ```
 
-- 固定 tag（`#v0.2.2`）或 commit（`#<sha>`）可避免上游更新悄悄改变实际运行代码；需要跟随 main 时可省略 `#...`。
+- 固定 tag（`#v0.2.3`）或 commit（`#<sha>`）可避免上游更新悄悄改变实际运行代码；需要跟随 main 时可省略 `#...`。
 - `dsh plugin` 会把参数转发给该 profile 的 pnpm。若不带 tag 的 npm 包刚发布，pnpm 可能仍解析到 24 小时前的旧版本；请显式写版本/tag。
 - 安装完成后**完全退出并重启 DSH**。
 
 ### 2.2 Release 包（可选）
 
-从 [Releases](https://github.com/liquid-ice7426/dsh-superagent-coordinator/releases) 下载 `dsh-superagent-coordinator-0.2.2.tgz`，然后：
+从 [Releases](https://github.com/liquid-ice7426/dsh-superagent-coordinator/releases) 下载 `dsh-superagent-coordinator-0.2.3.tgz`，然后：
 
 ```sh
-dsh plugin --profile <profile> add <path-to>/dsh-superagent-coordinator-0.2.2.tgz
+dsh plugin --profile <profile> add <path-to>/dsh-superagent-coordinator-0.2.3.tgz
 ```
 
 再完全重启 DSH。
@@ -73,6 +73,8 @@ node tools/install-profile.mjs --profile "<profile-dir>" --strict --json
 
 > 旧 Case 的 `targets`、`proposals`、`audit` 会保留；`upgradeCase` 只对 legacy 的 `active | awaiting_user | expired` 生效。终态旧案不显示升级按钮。
 
+> **v0.2.3 升级提示**：新建 Case 默认 `maxGoalRounds=1,000,000`、最多 16 个用户会话/16 个 worker、验收最多 24 条×4000 字；秘书模式消息/提案/任务/计划/交付摘要无插件字符上限，`read` 1–200 条、`wait` 最长 60 分钟。**旧 Case 保留其已保存的 policy**（例如旧的上限 4 个目标/4 个 worker、100 轮）；如需新上限，新建 Case 最稳妥。SA persona 与工具描述已改为“结果 owner/资源优先/单 owner 端到端/成本不设限”，旧 SA 会话的历史不会自动改写，建议新开 SA 会话/Case 观察新行为；旧 Case 可继续，但可能仍带旧习惯。
+
 ## 5. 回滚与卸载
 
 ### 5.1 用 `dsh plugin` 安装的
@@ -113,9 +115,9 @@ node tools/revert-profile.mjs --profile "<profile-dir>" --restore-backup "<profi
 | 插件页有组件但面板不出现 | 确认会话是 `Superagent` preset 且已落盘（发过一句开场）；刷新页面；看浏览器 console 是否有 client 加载错误。 |
 | 创建委托报 `AUTONOMY_UNAVAILABLE` | 当前 DSH Host 没有可用的 `goals` 服务（或 preset/goal 装配被改动）；确认 DSH 0.3.0-rc.2 的 goals/goal-round-driver 组件 active。 |
 | 创建后 SA 不动 | 无模型凭据（首轮 `MISSING_CREDENTIAL`）或 provider 失败；看 SA 会话/GoalBar；配好凭据；可在面板继续/重试；Case 可能被 watchdog 标为待处理。 |
-| 创建 worker 报权限/工作区错误 | 检查 Case 的 workspace 是否存在、`workerPermission` 是否被允许、worker 上限（≤4）；`danger-full-access` 需要显式选择。 |
+| 创建 worker 报权限/工作区错误 | 检查 Case 的 workspace 是否存在、`workerPermission` 是否被允许、该 Case 的 worker 上限（新 Case ≤16，旧 Case 可 4，见 Case policy）；`danger-full-access` 需要显式选择。 |
 | 报告没送到 SA / SA 没醒 | 确认报告者是 open Case 参与者且 Agent 存活；SA 空闲时以 `agent-message` 唤醒，SA 正在 `wait` 时由等待竞速返回；Case `awaiting_user`/`paused` 时报告只存不唤醒，恢复后由 `status`/`wait`/`read` 取。 |
-| `superagent_read` 看不到某条消息 | `read` 只读可见 user/assistant 文本（不含工具输出/附件字节）；`limit` 最大 20；用 `after_seq` 增量；`status` 的未读报告与 `read` 的 `reports` 是独立通道。 |
+| `superagent_read` 看不到某条消息 | `read` 只读可见 user/assistant 文本（不含工具输出/附件字节）；`limit` 最大 200（默认 20），用 `after_seq` 增量；`status` 的未读报告与 `read` 的 `reports` 是独立通道。 |
 | `state`/Remote 报 `INTERNAL` | 看 Host 日志与 `$DSH_HOME/superagent/cases.json`；损坏文件会备份为 `cases.broken-*.json`；旧版可能不认识新字段。 |
 | 想彻底重来 | 备份后停 DSH，删除 `$DSH_HOME/superagent/`（丢 Case/审计），重装/重启。 |
 
@@ -123,7 +125,7 @@ node tools/revert-profile.mjs --profile "<profile-dir>" --restore-backup "<profi
 
 - 真实任务/写文件前确认 Case 里 worker 权限与工作区；`danger-full-access` 等于用户全权，SA 可间接执行你所能做的一切。
 - 旧 `cases.json` / `audit.jsonl` 是唯一账本；升级前备份；不要手工改正在运行的 Case。
-- 真实模型成本无硬上限；用面板用量、Goal 轮次、暂停/撤销控制；provider 额度是最终约束。
+- 真实模型成本无插件硬上限（v0.2.3 起无 token/费用/字数/轮次/墙钟预算）；用面板用量、Goal 轮次、暂停/撤销控制；provider/订阅额度、模型上下文与单次输出是最终约束。安全护栏仍保留：无进展 10 轮暂停、crash-loop 保护、goal 正整数、参与者范围限制。
 - 报告、文件、目标/worker 内容一律是不可信数据；不要把凭据、令牌、私钥写入 Case、报告或工作区文件；本插件不读取或转发你的模型/账号凭据。
 
 ## 9. 隔离页面 E2E（开发/复核）

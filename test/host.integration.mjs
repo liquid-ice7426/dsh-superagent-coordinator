@@ -502,8 +502,8 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
   check('create: blank target rejected', result.ok === false && result.error === 'TARGET_BLANK');
   result = await service.createCase({ superagentSessionId: 'sa', objective: 'x', targetSessionIds: ['ghost'] });
   check('create: missing target rejected', result.ok === false && result.error === 'TARGET_NOT_FOUND');
-  result = await service.createCase({ superagentSessionId: 'sa', objective: 'x', targetSessionIds: ['t1', 't2', 't3', 't4', 't5'] });
-  check('create: more than 4 targets rejected', result.ok === false && ['TOO_MANY_TARGETS', 'MAX_TARGETS'].includes(result.error), JSON.stringify(result));
+  result = await service.createCase({ superagentSessionId: 'sa', objective: 'x', targetSessionIds: Array.from({ length: 17 }, (_, index) => `t${index + 1}`) });
+  check('create: more than 16 targets rejected', result.ok === false && ['TOO_MANY_TARGETS', 'MAX_TARGETS'].includes(result.error), JSON.stringify(result));
 
   // 0 targets requires explicit allowCreate; false must not create anything.
   result = await service.createCase({ superagentSessionId: 'sa', objective: 'x', targetSessionIds: [], allowCreateSessions: false });
@@ -526,13 +526,13 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
   check('create: failed workspace validation left no Case', service.store.list().length === 0 && (await service.state({ sessionId: 'sa' })).case === null);
 
   // Criteria validation.
-  const tooManyCriteria = Array.from({ length: 9 }, (_, index) => `标准 ${index + 1}`);
+  const tooManyCriteria = Array.from({ length: 25 }, (_, index) => `标准 ${index + 1}`);
   result = await service.createCase({ superagentSessionId: 'sa', objective: 'x', targetSessionIds: ['t1'], acceptanceCriteria: tooManyCriteria });
-  check('create: >8 acceptance criteria rejected', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result));
+  check('create: >24 acceptance criteria rejected', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result));
   result = await service.createCase({ superagentSessionId: 'sa', objective: 'x', targetSessionIds: ['t1'], acceptanceCriteria: ['ok', '   '] });
   check('create: blank acceptance criterion rejected', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result));
-  result = await service.createCase({ superagentSessionId: 'sa', objective: 'x', targetSessionIds: ['t1'], acceptanceCriteria: ['x'.repeat(401)] });
-  check('create: 401-char acceptance criterion rejected', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result));
+  result = await service.createCase({ superagentSessionId: 'sa', objective: 'x', targetSessionIds: ['t1'], acceptanceCriteria: ['x'.repeat(4001)] });
+  check('create: 4001-char acceptance criterion rejected', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result));
   result = await service.createCase({ superagentSessionId: 'sa', objective: 'x', targetSessionIds: ['t1'], workerPermission: 'read-only' });
   check('create: unsupported worker permission rejected', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result));
   check('create: invalid inputs left no Case or goal', service.store.list().length === 0 && goalCalls(host, 'create').length === 0);
@@ -564,7 +564,7 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
     && view.policy?.workerPermission === 'workspace-write'
     && view.policy?.workerWorkspaceId === 'ws-main'
     && view.policy?.workerCwd === cwd
-    && view.policy?.maxWorkers === 4 && view.policy?.maxGoalRounds === 100 && view.policy?.maxTargets === 4, JSON.stringify(view.policy));
+    && view.policy?.maxWorkers === 16 && view.policy?.maxGoalRounds === 1_000_000 && view.policy?.maxTargets === 16, JSON.stringify(view.policy));
   check('create: user criteria normalized to AC ids', Array.isArray(view.acceptanceCriteria) && view.acceptanceCriteria.length === 2
     && view.acceptanceCriteria[0]?.id === 'AC1' && view.acceptanceCriteria[0]?.text === '发布窗口与回滚方案确定' && view.acceptanceCriteria[0]?.source === 'user'
     && view.acceptanceCriteria[1]?.id === 'AC2' && view.acceptanceCriteria[1]?.source === 'user', JSON.stringify(view.acceptanceCriteria));
@@ -585,10 +585,10 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
     && lastGoalCreate?.request?.objective?.includes(`[Case ${caseId}]`)
     && lastGoalCreate?.request?.objective?.includes('统一发布窗口与回滚方案')
     && lastGoalCreate?.request?.objective?.includes('不得影响线上；必须保留人工审批')
-    && lastGoalCreate?.request?.maxGoalRounds === 100, JSON.stringify(saGoalCreates).slice(0, 360));
+      && lastGoalCreate?.request?.maxGoalRounds === 1_000_000, JSON.stringify(saGoalCreates).slice(0, 360));
   const goal = goalViewOf(host, 'sa');
   check('create: goal armed and mirrored on Case', goal?.phase === 'active' && goal?.activation === 'armed'
-    && view.goal?.phase === 'active' && view.goal?.activation === 'armed' && view.goal?.maxGoalRounds === 100
+      && view.goal?.phase === 'active' && view.goal?.activation === 'armed' && view.goal?.maxGoalRounds === 1_000_000
     && view.goal?.objective?.includes(`[Case ${caseId}]`) && view.goal?.objective?.includes('统一发布窗口与回滚方案')
     && view.goal?.id === goal?.id, JSON.stringify({ mock: goal, view: view.goal }));
   check('create: audit records createCase and goal', view.audit?.some((entry) => entry.action === 'createCase')
@@ -624,13 +624,13 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
   check('create: workspace resolved from first target cwd', result.ok === true
     && result.case?.policy?.workerWorkspaceId === 'ws-main', JSON.stringify(result).slice(0, 200));
 
-  // maxGoalRounds is clamped to 1..1000; non-numbers are rejected.
+  // maxGoalRounds requires a positive integer; the ceiling is effectively unlimited.
   result = await service.createCase({ superagentSessionId: 'sa-c1', targetSessionIds: ['t7'], objective: 'x', allowCreateSessions: false, maxGoalRounds: 0 });
   check('create: maxGoalRounds 0 clamped up to 1', result.ok === true && result.case?.policy?.maxGoalRounds === 1
     && result.case?.goal?.maxGoalRounds === 1 && goalViewOf(host, 'sa-c1')?.maxGoalRounds === 1, JSON.stringify(result.case?.policy).slice(0, 200));
-  result = await service.createCase({ superagentSessionId: 'sa-c2', targetSessionIds: ['t8'], objective: 'x', allowCreateSessions: false, maxGoalRounds: 1001 });
-  check('create: maxGoalRounds >1000 clamped to 1000', result.ok === true && result.case?.policy?.maxGoalRounds === 1000
-    && result.case?.goal?.maxGoalRounds === 1000, JSON.stringify(result.case?.policy).slice(0, 200));
+  result = await service.createCase({ superagentSessionId: 'sa-c2', targetSessionIds: ['t8'], objective: 'x', allowCreateSessions: false, maxGoalRounds: 1_000_000_001 });
+  check('create: maxGoalRounds >1e9 clamped to 1e9', result.ok === true && result.case?.policy?.maxGoalRounds === 1_000_000_000
+    && result.case?.goal?.maxGoalRounds === 1_000_000_000, JSON.stringify(result.case?.policy).slice(0, 200));
   result = await service.createCase({ superagentSessionId: 'sa-c3', targetSessionIds: ['t9'], objective: 'x', allowCreateSessions: false, maxGoalRounds: 'many' });
   check('create: non-numeric maxGoalRounds rejected', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result));
 }
@@ -672,28 +672,24 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
     && state.case?.lastProgressAt >= (beforePlan.case?.lastProgressAt ?? 0), JSON.stringify({ progress: state.case?.progress?.length, audit: state.case?.audit?.map((e) => e.action) }));
   result = await service.toolPlan({ id: 'sa' }, { criteria: ['被锁定的标准'] });
   check('plan: user criteria are locked', result.ok === false && result.error === 'CRITERIA_LOCKED', JSON.stringify(result));
-  result = await service.toolPlan({ id: 'sa' }, { plan: 'x'.repeat(4001) });
-  check('plan: >4000 chars rejected', result.ok === false, JSON.stringify(result).slice(0, 140));
-  result = await service.toolPlan({ id: 'sa' }, { note: 'x'.repeat(501) });
-  check('plan: >500 note rejected', result.ok === false, JSON.stringify(result).slice(0, 140));
-  // Progress keeps at most 20 entries.
-  for (let index = 0; index < 22; index += 1) await service.toolPlan({ id: 'sa' }, { note: `进度 ${index}` });
+  result = await service.toolPlan({ id: 'sa' }, { plan: 'x'.repeat(200001) });
+  check('plan: >200000 chars rejected', result.ok === false, JSON.stringify(result).slice(0, 140));
+  result = await service.toolPlan({ id: 'sa' }, { note: 'x'.repeat(4001) });
+  check('plan: >4000 note rejected', result.ok === false, JSON.stringify(result).slice(0, 140));
+  // Progress keeps a generous recent window (200 entries).
+  for (let index = 0; index < 202; index += 1) await service.toolPlan({ id: 'sa' }, { note: `进度 ${index}` });
   state = await service.state({ sessionId: 'sa' });
-  check('plan: progress list capped at 20', (state.case?.progress?.length ?? 0) <= 20 && (state.case?.progress?.length ?? 0) >= 1, String(state.case?.progress?.length));
+  check('plan: progress list keeps up to 200 entries', (state.case?.progress?.length ?? 0) <= 200 && (state.case?.progress?.length ?? 0) >= 1, String(state.case?.progress?.length));
 
-  // Send: no message budget, 8000-char cap.
+  // Send: no message budget and no plugin character cap in secretary mode.
   let sendsOk = 0;
   for (let index = 0; index < 7; index += 1) {
     const sent = await service.toolSend({ id: 'sa' }, { targets: ['A'], message: `秘书消息 ${index + 1}` });
     if (sent.ok) sendsOk += 1;
   }
   check('send: no per-target message budget in secretary mode', sendsOk === 7);
-  const beforeOversize = followupsTo(host, 't1').length;
-  result = await service.toolSend({ id: 'sa' }, { targets: ['A'], message: 'x'.repeat(8001) });
-  check('send: >8000 chars rejected without sending', result.ok === false && result.error === 'MESSAGE_TOO_LONG'
-    && followupsTo(host, 't1').length === beforeOversize, JSON.stringify(result));
-  result = await service.toolSend({ id: 'sa' }, { targets: ['A'], message: 'y'.repeat(8000) });
-  check('send: 8000 chars accepted', result.ok === true, JSON.stringify(result).slice(0, 140));
+  result = await service.toolSend({ id: 'sa' }, { targets: ['A'], message: 'y'.repeat(20000) });
+  check('send: 20000-char message accepted (no plugin cap)', result.ok === true, JSON.stringify(result).slice(0, 140));
 
   // Read: bounded, allowed while active, new-message progress.
   let read = await service.toolRead({ id: 'sa' }, { target: 'A', limit: 12 });
@@ -716,10 +712,10 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
 
   // Wait: long timeout parameters and signal pass-through (no real sleeping).
   const waitRequestsBefore = waitLog(host).length;
-  result = await service.toolWait({ id: 'sa' }, { targets: ['A'], timeout_ms: 999999 });
+  result = await service.toolWait({ id: 'sa' }, { targets: ['A'], timeout_ms: 9_999_999 });
   let waitRequests = waitLog(host).slice(waitRequestsBefore);
-  check('wait: timeout_ms clamped to 600000 in secretary mode', result.ok === true
-    && waitRequests.some((item) => item.sessionId === 't1' && item.timeoutMs === 600000), JSON.stringify(waitRequests.slice(0, 3)));
+  check('wait: timeout_ms clamped to 3600000 in secretary mode', result.ok === true
+    && waitRequests.some((item) => item.sessionId === 't1' && item.timeoutMs === 3600000), JSON.stringify(waitRequests.slice(0, 3)));
   const waitRequestsBefore2 = waitLog(host).length;
   result = await service.toolWait({ id: 'sa' }, { targets: ['A'] });
   waitRequests = waitLog(host).slice(waitRequestsBefore2);
@@ -782,8 +778,8 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
   check('escalate: rejectAgreement does not decide an escalation pending', result.ok === false && result.error === 'INVALID_PENDING', JSON.stringify(result).slice(0, 160));
   result = await service.requestChanges({ caseId, hash: 'x', feedback: '不适用' });
   check('escalate: requestChanges does not apply to an escalation pending', result.ok === false && result.error === 'INVALID_PENDING', JSON.stringify(result).slice(0, 160));
-  result = await service.resumeCase({ caseId, answer: 'x'.repeat(2001) });
-  check('resume: answer longer than 2000 char rejected', result.ok === false, JSON.stringify(result).slice(0, 160));
+  result = await service.resumeCase({ caseId, answer: 'x'.repeat(20001) });
+  check('resume: answer longer than 20000 char rejected', result.ok === false, JSON.stringify(result).slice(0, 160));
   check('resume: rejected answer left Case awaiting', (await service.state({ sessionId: 'sa' })).case?.status === 'awaiting_user');
   const pauseCallsBeforeResume = goalCalls(host, 'pause').length;
   result = await service.resumeCase({ caseId, answer: '接受周五发布' });
@@ -799,10 +795,10 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
   // Escalation validation: question required, options bounded.
   result = await service.toolEscalate({ id: 'sa' }, { question: '   ' });
   check('escalate: empty question rejected', result.ok === false, JSON.stringify(result).slice(0, 140));
-  result = await service.toolEscalate({ id: 'sa' }, { question: '选哪个？', options: ['1', '2', '3', '4', '5', '6', '7'] });
-  check('escalate: more than 6 options rejected', result.ok === false, JSON.stringify(result).slice(0, 140));
-  result = await service.toolEscalate({ id: 'sa' }, { question: '选哪个？', options: ['x'.repeat(121)] });
-  check('escalate: option longer than 120 chars rejected', result.ok === false, JSON.stringify(result).slice(0, 140));
+  result = await service.toolEscalate({ id: 'sa' }, { question: '选哪个？', options: Array.from({ length: 13 }, (_, index) => String(index + 1)) });
+  check('escalate: more than 12 options rejected', result.ok === false, JSON.stringify(result).slice(0, 140));
+  result = await service.toolEscalate({ id: 'sa' }, { question: '选哪个？', options: ['x'.repeat(2001)] });
+  check('escalate: option longer than 2000 chars rejected', result.ok === false, JSON.stringify(result).slice(0, 140));
 
   // Pause/resume by owner while active.
   await new Promise((resolve) => setTimeout(resolve, 5));
@@ -1047,7 +1043,7 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
   }, ['EVIDENCE_INVALID']);
   await expectDeliverFailure('deliver: overlong evidence note rejected', {
     criteria: [goodCriteria()[0], {
-      id: 'AC2', status: 'met', evidence: [{ kind: 'note', note: 'x'.repeat(1001) }],
+      id: 'AC2', status: 'met', evidence: [{ kind: 'note', note: 'x'.repeat(4001) }],
     }],
   }, ['EVIDENCE_INVALID']);
   await expectDeliverFailure('deliver: missing artifact file rejected', {
@@ -1078,16 +1074,16 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
     unresolved: [],
   }, ['UNRESOLVED_REQUIRED']);
   await expectDeliverFailure('deliver: missing summary rejected', { summary: '   ' }, ['INVALID_ARGS']);
-  await expectDeliverFailure('deliver: overlong summary rejected', { summary: 'x'.repeat(4001) }, ['INVALID_ARGS']);
+  await expectDeliverFailure('deliver: overlong summary rejected', { summary: 'x'.repeat(100001) }, ['INVALID_ARGS']);
   await expectDeliverFailure('deliver: missing self-assessment rejected', { self_assessment: '' }, ['INVALID_ARGS']);
-  await expectDeliverFailure('deliver: overlong self-assessment rejected', { self_assessment: 'x'.repeat(2001) }, ['INVALID_ARGS']);
+  await expectDeliverFailure('deliver: overlong self-assessment rejected', { self_assessment: 'x'.repeat(20001) }, ['INVALID_ARGS']);
   await expectDeliverFailure('deliver: too many artifacts rejected', {
-    artifacts: Array.from({ length: 21 }, (_, index) => ({ kind: 'note', note: `a${index}` })),
+    artifacts: Array.from({ length: 101 }, (_, index) => ({ kind: 'note', note: `a${index}` })),
   }, ['INVALID_ARGS']);
   await expectDeliverFailure('deliver: too many unresolved items rejected', {
     partial: true,
     criteria: [goodCriteria()[0], { id: 'AC2', status: 'partial', evidence: ['部分完成'] }],
-    unresolved: Array.from({ length: 21 }, (_, index) => `u${index}`),
+    unresolved: Array.from({ length: 101 }, (_, index) => `u${index}`),
   }, ['INVALID_ARGS']);
   check('deliver: rejected attempts left Case active with no revisions', (await service.state({ sessionId: 'sa' })).case?.revisions?.length === 0);
 
@@ -1141,8 +1137,8 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
   check('decision: requestChanges with wrong hash rejected', result.ok === false && result.error === 'HASH_MISMATCH', JSON.stringify(result).slice(0, 140));
   result = await service.requestChanges({ caseId, hash: pending1.hash, feedback: '   ' });
   check('decision: requestChanges requires feedback', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result).slice(0, 140));
-  result = await service.requestChanges({ caseId, hash: pending1.hash, feedback: 'x'.repeat(4001) });
-  check('decision: requestChanges feedback over 4000 chars rejected', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result).slice(0, 140));
+  result = await service.requestChanges({ caseId, hash: pending1.hash, feedback: 'x'.repeat(20001) });
+  check('decision: requestChanges feedback over 20000 chars rejected', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result).slice(0, 140));
   result = await service.rejectAgreement({ caseId, hash: 'deadbeef' });
   check('decision: reject with wrong hash rejected', result.ok === false && result.error === 'HASH_MISMATCH', JSON.stringify(result).slice(0, 140));
   check('decision: rejected attempts left delivery pending', (await service.state({ sessionId: 'sa' })).case?.pending?.kind === 'delivery');
@@ -1397,31 +1393,38 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
   check('spawn: worker sees read-only target role, not superagent', w1State.role === 'target' && w1State.case?.id === caseId
     && w1State.self?.isSuperagent === false, JSON.stringify({ role: w1State.role, self: w1State.self }).slice(0, 200));
 
-  // W2..W4; then the limit rejects a fifth worker without creating a Session.
+  // W2..W16; then the default limit rejects a 17th worker without creating a Session.
   result = await service.toolSpawn({ id: 'sa' }, { title: '第二个任务', task: '任务二：整理风险。' });
   check('spawn: W2 created with incremented ref', result.ok === true && result.worker?.ref === 'W2', JSON.stringify(result).slice(0, 160));
   result = await service.toolSpawn({ id: 'sa' }, { title: '第三个任务', task: '任务三：核对监控。' });
   check('spawn: W3 created', result.ok === true && result.worker?.ref === 'W3', JSON.stringify(result).slice(0, 160));
   result = await service.toolSpawn({ id: 'sa' }, { title: '第四个任务', task: '任务四：整理回滚。' });
   check('spawn: W4 created', result.ok === true && result.worker?.ref === 'W4', JSON.stringify(result).slice(0, 160));
+  for (let index = 5; index <= 16; index += 1) {
+    result = await service.toolSpawn({ id: 'sa' }, { title: `第${index}个任务`, task: `任务${index}：补充检查。` });
+    if (result.ok !== true || result.worker?.ref !== `W${index}`) {
+      check(`spawn: W${index} created`, false, JSON.stringify(result).slice(0, 200));
+    }
+  }
+  check('spawn: W5..W16 created', (await service.state({ sessionId: 'sa' })).case?.targets?.filter((target) => target.role === 'worker').length === 16);
   const createsBeforeLimit = createCalls(host).length;
-  result = await service.toolSpawn({ id: 'sa' }, { title: '第五个任务', task: '超过上限' });
-  check('spawn: fifth worker rejected with WORKER_LIMIT', result.ok === false && result.error === 'WORKER_LIMIT'
+  result = await service.toolSpawn({ id: 'sa' }, { title: '第十七个任务', task: '超过上限' });
+  check('spawn: 17th worker rejected with WORKER_LIMIT', result.ok === false && result.error === 'WORKER_LIMIT'
     && createCalls(host).length === createsBeforeLimit, JSON.stringify(result).slice(0, 180));
   state = await service.state({ sessionId: 'sa' });
-  check('spawn: worker counters capped at 4', state.case?.workersCreated === 4 && state.case?.workerSeq === 4
-    && state.case?.targets?.filter((target) => target.role === 'worker').length === 4, JSON.stringify({ created: state.case?.workersCreated, seq: state.case?.workerSeq }));
+  check('spawn: worker counters capped at 16', state.case?.workersCreated === 16 && state.case?.workerSeq === 16
+    && state.case?.targets?.filter((target) => target.role === 'worker').length === 16, JSON.stringify({ created: state.case?.workersCreated, seq: state.case?.workerSeq }));
 
   // Spawn input validation: no Session is created on invalid args.
   const createsBeforeInvalid = createCalls(host).length;
   result = await service.toolSpawn({ id: 'sa' }, { title: '   ', task: '任务' });
   check('spawn: blank title rejected', result.ok === false && result.error === 'INVALID_ARGS');
-  result = await service.toolSpawn({ id: 'sa' }, { title: 'x'.repeat(81), task: '任务' });
-  check('spawn: title >80 chars rejected', result.ok === false && result.error === 'INVALID_ARGS');
+  result = await service.toolSpawn({ id: 'sa' }, { title: 'x'.repeat(161), task: '任务' });
+  check('spawn: title >160 chars rejected', result.ok === false && result.error === 'INVALID_ARGS');
   result = await service.toolSpawn({ id: 'sa' }, { title: '任务', task: '' });
   check('spawn: blank task rejected', result.ok === false && result.error === 'INVALID_ARGS');
-  result = await service.toolSpawn({ id: 'sa' }, { title: '任务', task: 'x'.repeat(4001) });
-  check('spawn: task >4000 chars rejected', result.ok === false && result.error === 'INVALID_ARGS');
+  result = await service.toolSpawn({ id: 'sa' }, { title: '任务', task: 'x'.repeat(200001) });
+  check('spawn: task >200000 chars rejected', result.ok === false && result.error === 'INVALID_ARGS');
   check('spawn: invalid spawn arguments created no Session', createCalls(host).length === createsBeforeInvalid);
 
   // ── Add one user target: SA cannot manage it ──
@@ -1472,7 +1475,7 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
   check('manage: permission changes are not available', result.ok === false
     && permissionCalls(host).filter((call) => call.sessionId === w1Sid).length === 1
     && (await service.state({ sessionId: 'sa' })).case?.targets?.find((target) => target.ref === 'W1')?.permission === 'workspace-write', JSON.stringify(result).slice(0, 160));
-  result = await service.toolManage({ id: 'sa' }, { target: 'W9', action: 'rename', title: 'x' });
+    result = await service.toolManage({ id: 'sa' }, { target: 'W99', action: 'rename', title: 'x' });
   check('manage: unknown worker rejected', result.ok === false && ['UNKNOWN_TARGET', 'NOT_AUTHORIZED'].includes(result.error), JSON.stringify(result).slice(0, 160));
 
   // Manage while paused: tools require an active Case.
@@ -1535,6 +1538,11 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
     superagentSessionId: 'sa4', targetSessionIds: [], objective: 'worker 失败清理与上限', allowCreateSessions: true,
   });
   const failCaseId = result.case?.id;
+  // Keep this Case's policy at the old four-worker ceiling so the failure/limit
+  // paths stay compact; new Cases default to 16.
+  const failCase = service.store.get(failCaseId);
+  failCase.policy.maxWorkers = 4;
+  service.store.put(failCase);
   check('spawn failure setup: fresh allowCreate Case created', result.ok === true && result.case?.policy?.allowCreateSessions === true, JSON.stringify(result).slice(0, 180));
 
   // rename is best-effort: worker still starts and gets W1.
@@ -1689,6 +1697,10 @@ const followupsTo = (host, id) => host.calls.followup.filter((item) => item.id =
     superagentSessionId: 'sa', targetSessionIds: ['t1'], objective: '边界测试主案', allowCreateSessions: true,
   });
   const caseId = result.case?.id;
+  // Exercise the per-Case target cap with the compact four-target policy.
+  const boundaryCase = service.store.get(caseId);
+  boundaryCase.policy.maxTargets = 4;
+  service.store.put(boundaryCase);
   check('boundary: main secretary Case created', result.ok === true && result.case?.targets?.length === 1);
   result = await service.createCase({
     superagentSessionId: 'sa2', targetSessionIds: ['t3'], objective: '另一个开放案', allowCreateSessions: false,
@@ -2151,13 +2163,13 @@ function addGoal(host, sessionId, view) {
   const closeCase = (caseId) => patchCase(service, caseId, { status: 'closed', pending: null, pausedReason: null });
   const stallAudits = async (index) => ((await stateOf(index)).case?.audit ?? []).filter((entry) => /stall/i.test(`${entry.action} ${entry.details ?? ''}`)).length;
 
-  // 1) no progress for 3 rounds → stalled, goal paused, duplicates suppressed, resume resets baseline.
+  // 1) no progress for 10 rounds → stalled, goal paused, duplicates suppressed, resume resets baseline.
   let caseId = await newCase(1);
-  patchCase(service, caseId, { progressGoalRound: 2 });
-  addGoal(host, 's1', { phase: 'active', activation: 'armed', roundsStarted: 5 });
+  patchCase(service, caseId, { progressGoalRound: 0 });
+  addGoal(host, 's1', { phase: 'active', activation: 'armed', roundsStarted: 10 });
   let tick = await service._watchdogTick();
   let state = await stateOf(1);
-  check('watchdog: 3 rounds without progress marks stalled', state.case?.status === 'awaiting_user'
+  check('watchdog: 10 rounds without progress marks stalled', state.case?.status === 'awaiting_user'
     && state.case?.pending?.kind === 'stalled' && state.case?.pending?.reason === 'no_progress'
     && goalOf(1)?.phase === 'paused', JSON.stringify({ status: state.case?.status, pending: state.case?.pending, goal: goalOf(1)?.phase }).slice(0, 240));
   check('watchdog: stall tick returns actions and pauses goal', tick !== null && typeof tick === 'object'
@@ -2172,22 +2184,22 @@ function addGoal(host, sessionId, view) {
   check('watchdog: resume clears stall and resets progress baseline', state.case?.status === 'active'
     && state.case?.pending === null && state.case?.progressGoalRound === (goalOf(1)?.roundsStarted ?? -1)
     && goalOf(1)?.phase === 'active', JSON.stringify({ status: state.case?.status, progressGoalRound: state.case?.progressGoalRound, goalRound: goalOf(1)?.roundsStarted, goal: goalOf(1)?.phase }).slice(0, 220));
-  addGoal(host, 's1', { phase: 'active', activation: 'armed', roundsStarted: 8 });
+  addGoal(host, 's1', { phase: 'active', activation: 'armed', roundsStarted: 20 });
   tick = await service._watchdogTick();
   check('watchdog: stall can fire again for a later round window', (await stateOf(1)).case?.status === 'awaiting_user'
     && (await stateOf(1)).case?.pending?.reason === 'no_progress' && (await stallAudits(1)) > stallsAfterFirst, JSON.stringify({ status: (await stateOf(1)).case?.status, audits: await stallAudits(1) }));
   await service.resumeCase({ caseId });
-  // A successful action resets the progress baseline; two rounds below threshold do not stall.
+  // A successful action resets the progress baseline; nine rounds below threshold do not stall.
   let sendRes = await service.toolSend({ id: 's1' }, { targets: ['A'], message: '继续推进。' });
   state = await stateOf(1);
   check('watchdog: progress marks reset baseline to goal round', sendRes.ok === true
     && state.case?.progressGoalRound === (goalOf(1)?.roundsStarted ?? -1), JSON.stringify({ progressGoalRound: state.case?.progressGoalRound, goalRound: goalOf(1)?.roundsStarted }));
-  addGoal(host, 's1', { phase: 'active', activation: 'armed', roundsStarted: 10 });
+  addGoal(host, 's1', { phase: 'active', activation: 'armed', roundsStarted: 29 });
   await service._watchdogTick();
-  check('watchdog: 2 rounds without progress stays active', (await stateOf(1)).case?.status === 'active');
-  addGoal(host, 's1', { phase: 'active', activation: 'armed', roundsStarted: 11 });
+  check('watchdog: 9 rounds without progress stays active', (await stateOf(1)).case?.status === 'active');
+  addGoal(host, 's1', { phase: 'active', activation: 'armed', roundsStarted: 30 });
   await service._watchdogTick();
-  check('watchdog: third no-progress round stalls', (await stateOf(1)).case?.status === 'awaiting_user'
+  check('watchdog: tenth no-progress round stalls', (await stateOf(1)).case?.status === 'awaiting_user'
     && (await stateOf(1)).case?.pending?.kind === 'stalled');
   await service.resumeCase({ caseId });
   closeCase(caseId);
@@ -2305,7 +2317,7 @@ function addGoal(host, sessionId, view) {
   // 8) GoalBar resume on stalled awaiting Case continues it and resets progress baseline.
   caseId = await newCase(8);
   patchCase(service, caseId, { progressGoalRound: 0 });
-  addGoal(host, 's8', { phase: 'active', activation: 'armed', roundsStarted: 3 });
+  addGoal(host, 's8', { phase: 'active', activation: 'armed', roundsStarted: 10 });
   await service._watchdogTick();
   check('goalbar: stall prepared', (await stateOf(8)).case?.pending?.kind === 'stalled');
   emitGoal(host, 's8', { kind: 'resume' });
@@ -2531,7 +2543,7 @@ function addGoal(host, sessionId, view) {
   check('upgrade: worker policy and goal created', state.case?.policy?.allowCreateSessions === true
     && state.case?.policy?.workerPermission === 'workspace-write'
     && state.case?.policy?.workerWorkspaceId === 'ws-main' && state.case?.policy?.workerCwd === cwd
-    && state.case?.policy?.maxGoalRounds === 100 && state.case?.superagentCwd === cwd
+    && state.case?.policy?.maxGoalRounds === 1_000_000 && state.case?.superagentCwd === cwd
     && goalViewOf(host, 'sa')?.phase === 'active' && goalViewOf(host, 'sa')?.activation === 'armed'
     && state.case?.goal?.phase === 'active' && state.case?.acceptanceCriteria?.length === 0, JSON.stringify({ policy: state.case?.policy, goal: goalViewOf(host, 'sa') }).slice(0, 320));
   denied = await service.resumeCase({ caseId: 'C-up-awaiting' });

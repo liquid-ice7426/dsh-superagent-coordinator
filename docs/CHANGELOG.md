@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.3 — outcome-owning SA, resource-first prompt, aggressively uncapped cost/limits
+
+- **SA persona 重写（结果 owner / 资源阶梯 / 单 owner 端到端）**：SA 不再把自己定位为“只派活的项目经理”；不依赖工具的认知工作（理解、判断、归纳、比较、brief、验收、下一步）直接做。默认一个 coherent outcome 由一个 owner 端到端负责（调查 + 执行 + 验证 + 跟进）；优先复用已有会话/已有 worker；**不为“先看看/清点/调研”单独 spawn，不按 plan step 一人一 worker**；只有真正独立并行/隔离才加最少量的 owner。`superagent_plan`/`superagent_spawn` 描述同步改写，不再鼓励 per-step worker；worker persona 明确“你拥有整个结果，不要停在侦察/把计划交回”。
+- **成本/长度/轮次/等待大幅放开**：秘书模式无 token、费用、字数、轮次、墙钟预算；消息/提案无插件字符上限（旧 8000）；任务 200k、计划 200k、目标 32k、约束 100k、交付摘要 100k、自评 20k、问题 20k、选项 12×2000、反馈/回答 20k、证据/未决项 100×4000；目标/worker 各 16（A–P / W1–W16）；验收 24×4000；`maxGoalRounds` 默认 1,000,000（上限 1e9）；`wait` 最长 60 分钟；`read` 1–200（默认 20），wait 返回最多 200 条 assistant 记录；无进展护栏 3→10 轮；crash-loop 保护（10min 3 次）保留。worker `tool-result-pruner` 阈值 8KB→4MB、`agent-instructions` 上限 64KB→1MB，避免大输出/说明被悄悄截断。
+- **表单/文案**：用户会话 0–16、验收 24×4000、目标 ≤32000、约束 ≤100000；旧 Case 保留其已保存 policy（例如 4 目标/4 worker/100 轮），新 Case 用新默认；`createCase` 不传 `maxGoalRounds` 用 1,000,000。
+- **兼容**：legacy v0.1 Case 仍按旧预算/TTL/4000 字单条/审批 UI；升级后进入秘书模式新护栏；外部 API 名称不变。
+- **验证**：离线 util 18/18、report-tools 4/4、host 526/526、client smoke；隔离真实页面 E2E **156/156、0 fail、49 张截图、1 条已知 warning**（首次运行发现 pruner 配置不合法并修复后重跑）。详见 `docs/VERIFICATION.md`。
+
 ## v0.2.2 — proactive reports, full-text reads, SA role
 
 - **`superagent_report`（per-Agent，受管会话 → SA）**：用户给定会话（A–D）与 SA 自建 worker（W1–W4）在 open Case 期间通过 DSH `AgentToolRegistry` 获得该工具；不修改对方 preset，不暴露给 SA/无关会话，Case 结束/移出后撤回。`text` 无字数上限，`kind` ∈ `progress|result|blocker|note`；全文写入 Case `reports`（R1..）。
