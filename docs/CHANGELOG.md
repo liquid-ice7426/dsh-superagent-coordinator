@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0 — in-session Case request modal, native goal control, actor identity, light mode
+
+- **SA 主动申请 Case**：新增 `superagent_request_case`（14 个 SA 工具）与 owner Remote `decideCaseRequest`；无 Case 时 SA 可基于 `superagent_status` 的候选会话/工作区提交方案，SA 会话自动弹出批示窗口（批准并开始 / 拒绝 / 批注修改；批注重填、退回修订）。批准前不创建 Case、不授权；请求持久化在 `$DSH_HOME/superagent/case-requests.json`，重启后仍可批示；关闭窗口≠拒绝，同一请求不重复自动弹；SA 会话删除时取消待批示请求；无等待中的工具调用时用插件 source 的 Host 通知唤醒 SA。
+- **原生 goal 控制**：新增 `superagent_goal`（`get`/`edit`/`resume`）；`edit` 只改 goal 执行文本/轮次上限（不改 Case 目标/约束/验收；新上限须大于已开始轮次）；`resume` 恢复 paused/disarmed/blocked/complete-not-delivered goal、继续 paused Case、清理 `stalled`/`interrupted`；不越过 delivery/escalation/agreement 待决，不恢复 session-deleted；GoalBar 编辑作为 `goalObjective` 覆盖持久化；SA 操作记 `actor=superagent` 审计。
+- **用户 vs SA 身份**：SA 消息信封改为 `[from=SA(Superagent) · 非用户本人 ...]`；Host 通知 `[from=Host(Superagent) ...]` + 插件 source `superagent-case-request`；参与者 prompt 说明 SA/Host 消息不是用户审批；`extractTranscript` 过滤 `runtime-context`/`time-context` 等环境快照，`_repliesAfterTrigger` 只在真实人类消息处停止，修复环境快照可能截断回复窗口的问题；`team-message` 归为 agent 消息。
+- **浅色模式视觉**：以 DSH 的 `body[data-ds-dark-theme]` 为切换点的 SA token 层；浅色深极光渐变、实心紫竖条/描边、实心选中底色、可见卡片/药丸/按钮/输入框/候选/悬浮态；标签/活行/选中行/悬浮卡/浮钮适配；空闲/终态浅色 dim `.68`（E2E 仍 < .7），live 保持 opacity 1 与动画；`DOCK_POLL_MS` 15s→3s 以更快发现待批示；`hovercard` 保持 DSH 深色卡底。
+- **客户端**：待批示请求自动打开 Superagent 面板（每个 request id 仅一次）、`decideCaseRequest` 调用、批注必填校验、侧栏/dock 「待你批示」状态；14 个 Remote 透传描述符。
+- **文档/测试**：新增 `docs/v03-acceptance.md`；离线 util 19/19、report-tools 4/4、host.integration 565/565、client smoke 通过；隔离 E2E 覆盖浅色视觉与重启后 pending Case request 的批示流程（见 `docs/VERIFICATION.md`）。
+
 ## v0.2.3 — outcome-owning SA, resource-first prompt, aggressively uncapped cost/limits
 
 - **SA persona 重写（结果 owner / 资源阶梯 / 单 owner 端到端）**：SA 不再把自己定位为“只派活的项目经理”；不依赖工具的认知工作（理解、判断、归纳、比较、brief、验收、下一步）直接做。默认一个 coherent outcome 由一个 owner 端到端负责（调查 + 执行 + 验证 + 跟进）；优先复用已有会话/已有 worker；**不为“先看看/清点/调研”单独 spawn，不按 plan step 一人一 worker**；只有真正独立并行/隔离才加最少量的 owner。`superagent_plan`/`superagent_spawn` 描述同步改写，不再鼓励 per-step worker；worker persona 明确“你拥有整个结果，不要停在侦察/把计划交回”。

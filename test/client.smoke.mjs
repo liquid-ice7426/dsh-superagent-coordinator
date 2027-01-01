@@ -162,11 +162,11 @@ assert.ok(effects.length >= 2, "remote mount and locale disposers should be regi
 
 const contribution = mountCalls[0];
 assert.equal(contribution.package, "dsh-superagent-coordinator");
-assert.equal(contribution.descriptors.length, 13);
+assert.equal(contribution.descriptors.length, 14);
 const methods = contribution.descriptors.map((descriptor) => descriptor.method).sort();
-assert.deepEqual(methods, ["addTargets", "approveAgreement", "createCase", "createWorker", "marks", "pauseCase", "rejectAgreement", "removeParticipant", "requestChanges", "resumeCase", "revokeCase", "state", "upgradeCase"]);
+assert.deepEqual(methods, ["addTargets", "approveAgreement", "createCase", "createWorker", "decideCaseRequest", "marks", "pauseCase", "rejectAgreement", "removeParticipant", "requestChanges", "resumeCase", "revokeCase", "state", "upgradeCase"]);
 const ids = new Set(contribution.descriptors.map((descriptor) => descriptor.id));
-assert.equal(ids.size, 13, "descriptor ids must be unique");
+assert.equal(ids.size, 14, "descriptor ids must be unique");
 for (const descriptor of contribution.descriptors) {
 	assert.equal(descriptor.service, "superagent");
 	assert.equal(descriptor.namespace, "superagent");
@@ -839,7 +839,13 @@ const secHandlers = (spies = {}) => ({ ...handlers, ...spies });
 	assert.deepEqual({ state: legacyConfirmed.state, live: legacyConfirmed.live, statusText: legacyConfirmed.statusText }, { state: "terminal", live: false, statusText: "已确认" });
 	const archivedPaused = internal.markPresentation(superMark({ caseStatus: "paused", archived: true, mode: "secretary" }), tzh);
 	assert.equal(archivedPaused.state, "archived", "archived outranks paused");
-}
+	const requestMark = internal.markPresentation(superMark({ caseRequest: true, caseRequestId: "req-x" }), tzh);
+	assert.deepEqual({ state: requestMark.state, live: requestMark.live, statusText: requestMark.statusText, caseRequest: requestMark.caseRequest },
+		{ state: "awaiting", live: true, statusText: "待你批示", caseRequest: true });
+	const requestTag = internal.SessionTagMark({ sessionId: "s", mark: superMark({ caseRequest: true, caseRequestId: "req-x" }), t: tzh });
+	assert.equal(requestTag.props["data-sa-request-pending"], "true", "pending Case request marks the row for approval");
+	assert.equal(requestTag.props["data-sa-live"], "true");
+	}
 
 // ── tree helpers for the pure views ────────────────────────────────────────
 function nodesOf(node, out = []) {
@@ -1385,6 +1391,23 @@ async function runLiveComponentChecks() {
 		hostState = { ...hostState, case: updated };
 		return { ok: true, case: clone(updated) };
 	};
+	remoteService.decideCaseRequest = async (request) => {
+		pushCall("decideCaseRequest", request);
+		const pendingRequest = hostState.caseRequest;
+		if (!pendingRequest || pendingRequest.id !== request.requestId) return { ok: false, error: "CASE_REQUEST_NOT_FOUND", message: "gone" };
+		if (request.decision === "annotate" && !(request.annotation || "").trim()) {
+			return { ok: false, error: "ANNOTATION_REQUIRED", message: "annotation required" };
+		}
+		if (request.decision === "approve") {
+			const created = makeLiveCase({ status: "active", targetIds: ["a"] });
+			created.objective = pendingRequest.objective;
+			created.constraints = pendingRequest.constraints || "";
+			hostState = { ...hostState, case: clone(created), caseRequest: null, candidates: [] };
+			return { ok: true, decision: "approve", requestId: pendingRequest.id, case: clone(created) };
+		}
+		hostState = { ...hostState, caseRequest: null };
+		return { ok: true, decision: request.decision, requestId: pendingRequest.id, ...(request.annotation ? { annotation: request.annotation } : {}) };
+	};
 	// v0.2 secretary Remote methods (same response shape: {ok, case}).
 	const pushCall = (method, request) => { calls.push({ method, request: clone(request) }); };
 	remoteService.pauseCase = async (request) => {
@@ -1587,7 +1610,7 @@ async function runLiveComponentChecks() {
 		assert.equal(activeTimers(4000).length, 0, "closing the overlay clears the 4s timer");
 		unmount("overlay");
 		unmount("dock");
-		assert.equal(activeTimers(15000).length, 0, "unmounting the dock clears its 15s timer");
+	assert.equal(activeTimers(3000).length, 0, "unmounting the dock clears its 3s timer");
 	}
 
 	// ── scenario 2: target read-only, then case ends and panel closes ─────
@@ -1631,7 +1654,7 @@ async function runLiveComponentChecks() {
 		await flush();
 		assert.equal(internal.getPanelState().open, false, "target overlay closes when the case ends");
 		assert.equal(dataNode(treeOf("dock"), "data-sa-dock"), undefined, "dock disappears when role becomes null");
-		runTimers(15000);
+	runTimers(3000);
 		await flush();
 		assert.equal(dataNode(treeOf("dock"), "data-sa-dock"), undefined, "dock stays hidden after the host poll");
 		unmount("overlay");
@@ -1836,6 +1859,89 @@ async function runLiveComponentChecks() {
 		internal.closePanel();
 	}
 
+	// ── scenario 2d: SA-initiated Case request auto-opens the approval modal ──
+	async function scenarioCaseRequest() {
+		const makeRequest = (id) => ({
+			id, requestId: id, status: "pending", createdAt: Date.now(),
+			superagentSessionId: "sa", sessionTitle: "Coordinator",
+			objective: "只读盘点并列出风险", constraints: "不改文件",
+			acceptanceCriteria: ["列出相关文件", "列出风险"],
+			targets: [{ sessionId: "a", title: "Alpha", workspace: "Default" }],
+			allowCreateSessions: false, workerPermission: "workspace-write",
+			workerWorkspaceId: "w1", workerWorkspaceTitle: "Default",
+			maxGoalRounds: 1000000, reason: "需要读取参考文件后继续",
+		});
+		internal.autoOpenedCaseRequests.delete("req-1");
+		internal.autoOpenedCaseRequests.delete("req-2");
+		hostState = { ok: true, self: liveSelf, role: "superagent", case: null, caseRequest: makeRequest("req-1"), candidates: clone(liveCandidates), workspaces: liveWorkspaces };
+		mount("overlay", overlay, {});
+		mount("dock", dock, { sessionId: "sa" });
+		await flush();
+		await flush();
+		assert.equal(internal.getPanelState().open, true, "a pending Case request auto-opens the approval panel");
+		let tree = treeOf("overlay");
+		assert.equal(attrOf(tree, "data-sa-case-request"), "req-1", "request modal shows the request id");
+		assert.ok(textOf(tree).includes("Superagent 请求发起 Case"));
+		assert.ok(textOf(tree).includes("只读盘点并列出风险"));
+		assert.ok(textOf(tree).includes("需要读取参考文件后继续"));
+		assert.ok(textOf(tree).includes("Alpha"));
+		assert.ok(dataNode(tree, "data-sa-case-request-approve"), "approve button");
+		assert.ok(dataNode(tree, "data-sa-case-request-annotate"), "annotate button");
+		assert.ok(dataNode(tree, "data-sa-case-request-reject"), "reject button");
+		assert.equal(dataNode(tree, "data-sa-case-request", "req-1")?.props?.className.includes("sa-body"), true);
+		let dockTree = treeOf("dock");
+		assert.equal(attrOf(dockTree, "data-sa-attention"), "true", "dock shows approval attention");
+		assert.equal(attrOf(dockTree, "data-sa-has-case-request"), "true");
+		assert.ok(textOf(dockTree).includes("待你批示"));
+
+		// Closing without deciding keeps the request pending and does not auto-reopen on the next poll.
+		fireKey("Escape");
+		await flush();
+		assert.equal(internal.getPanelState().open, false, "Escape closes the request modal without deciding");
+		runTimers(3000);
+		await flush();
+		assert.equal(internal.getPanelState().open, false, "same request is not auto-opened twice");
+		assert.equal(attrOf(treeOf("dock"), "data-sa-attention"), "true", "dock still asks for approval");
+
+		// Reopen from the dock; annotate without text is rejected client-side.
+		click(treeOf("dock"), "data-sa-open");
+		await flush();
+		tree = treeOf("overlay");
+		click(tree, "data-sa-case-request-annotate");
+		await flush();
+		tree = treeOf("overlay");
+		assert.ok(textOf(tree).includes("选择「批注修改」时请填写批注。"), "annotation is required for annotate");
+		assert.equal(calls.filter((call) => call.method === "decideCaseRequest").length, 0, "no Host decision without annotation");
+		const annotationField = dataNode(tree, "data-sa-case-request-annotation");
+		annotationField.props.onChange({ target: { value: "加上回滚方案" } });
+		await flush();
+		tree = treeOf("overlay");
+		click(tree, "data-sa-case-request-annotate");
+		await flush();
+		const annotateCall = calls.filter((call) => call.method === "decideCaseRequest").at(-1);
+		assert.deepEqual(annotateCall?.request, { requestId: "req-1", decision: "annotate", annotation: "加上回滚方案" });
+		assert.equal(internal.getPanelState().open, false, "annotate closes the request modal");
+		assert.equal(hostState.caseRequest, null);
+		assert.equal(hostState.case, null, "annotate creates no Case");
+
+		// A revised request gets a new id and auto-opens again; approve creates the Case.
+		hostState = { ...hostState, caseRequest: makeRequest("req-2") };
+		runTimers(3000);
+		await flush();
+		await flush();
+		assert.equal(internal.getPanelState().open, true, "a new request id auto-opens again");
+		tree = treeOf("overlay");
+		click(tree, "data-sa-case-request-approve");
+		await flush();
+		const approveCall = calls.filter((call) => call.method === "decideCaseRequest").at(-1);
+		assert.deepEqual(approveCall?.request, { requestId: "req-2", decision: "approve" });
+		assert.equal(internal.getPanelState().open, false, "approve closes the request modal");
+		assert.equal(hostState.case?.status, "active");
+		assert.equal(hostState.caseRequest, null);
+		unmount("overlay");
+		unmount("dock");
+	}
+
 	// ── scenario 2c: shared marks drive trailing/leading/hover ────────────
 	async function scenarioSidebarMarks() {
 		let marksState = { sa: { isSuperagent: true, caseStatus: null, running: false, archived: false } };
@@ -1936,6 +2042,7 @@ async function runLiveComponentChecks() {
 		await scenarioTarget();
 		await scenarioReject();
 		await scenarioSecretary();
+		await scenarioCaseRequest();
 		await scenarioSidebarMarks();
 		await scenarioNoRemote();
 		assert.deepEqual(windowListeners.get("keydown") || [], [], "all keydown listeners cleaned up");
@@ -1950,7 +2057,7 @@ await runLiveComponentChecks();
 
 console.log("client.smoke: OK");
 console.log("  bundle: lib/client.js (window.__ModuleLoader__, React only, CSS tokens)");
-console.log("  remote: 1 contribution, 13 strict passthrough descriptors (state/marks/createCase/approveAgreement/rejectAgreement/revokeCase/requestChanges/pauseCase/resumeCase/addTargets/removeParticipant/upgradeCase/createWorker)");
+	console.log("  remote: 1 contribution, 14 strict passthrough descriptors (state/marks/createCase/decideCaseRequest/approveAgreement/rejectAgreement/revokeCase/requestChanges/pauseCase/resumeCase/addTargets/removeParticipant/upgradeCase/createWorker)");
 console.log("  slots: dock + overlay + sidebar.session.row.leading/trailing/hover (compact star + hover identity)");
 console.log("  locale: zh/en key parity and required copy present");
 console.log("  views: secretary form (acceptance/allow-create/workspace/permission), secretary panel (participants groups/add/remove/usage/goal), delivery/escalation/input_required/stalled/interrupted/paused pending, legacy budget/TTL/approval + upgrade, target/worker read-only, error/loading/no-access");

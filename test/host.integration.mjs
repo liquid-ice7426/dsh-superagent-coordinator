@@ -21,7 +21,7 @@
  *     removeParticipant, revoke cancels SA+workers but leaves user targets
  *   - Startup reconcile, watchdog (stall/round-limit/progress reset), GoalBar
  *     pause/resume/clear/edit mapping, legacy→secretary upgradeCase
- *   - Tool registration (12 scoped tools; owner Remotes are not tools)
+  *   - Tool registration (14 scoped tools; owner Remotes are not tools)
  *
  *   node test/host.integration.mjs
  */
@@ -2399,22 +2399,29 @@ function addGoal(host, sessionId, view) {
   const registered = [];
   apply({ tools: { register: (definition) => registered.push(definition) }, superagent: service });
   const names = registered.map((definition) => definition.name).sort();
-  const expected = [
-    'superagent_deliver', 'superagent_escalate', 'superagent_finalize', 'superagent_manage',
-    'superagent_plan', 'superagent_propose', 'superagent_read', 'superagent_record',
-    'superagent_send', 'superagent_spawn', 'superagent_status', 'superagent_wait',
-  ];
-  check('tools: 12 scoped tools registered (7 legacy + 5 new)', JSON.stringify(names) === JSON.stringify(expected), JSON.stringify(names));
+    const expected = [
+      'superagent_deliver', 'superagent_escalate', 'superagent_finalize', 'superagent_goal', 'superagent_manage',
+      'superagent_plan', 'superagent_propose', 'superagent_read', 'superagent_record', 'superagent_request_case',
+      'superagent_send', 'superagent_spawn', 'superagent_status', 'superagent_wait',
+    ];
+    check('tools: 14 scoped tools registered (7 legacy + 5 new + 2 v0.3)', JSON.stringify(names) === JSON.stringify(expected), JSON.stringify(names));
   check('tools: owner Remotes are not exposed as model tools', !names.some((name) => /createWorker|pauseCase|resumeCase|approveAgreement|rejectAgreement|requestChanges|addTargets|removeParticipant|upgradeCase|revokeCase/.test(name)), JSON.stringify(names));
   const created = await service.createCase({
     superagentSessionId: 'sa', targetSessionIds: ['t1'], objective: '工具包装测试', allowCreateSessions: false,
   });
   const statusDef = registered.find((definition) => definition.name === 'superagent_status');
   const statusText = await statusDef.execute({}, { agent: { id: 'sa' } });
-  const parsedStatus = JSON.parse(statusText);
-  check('tools: execute returns JSON string with Case view', typeof statusText === 'string' && parsedStatus.ok === true
-    && parsedStatus.case?.id === created.case?.id && parsedStatus.case?.mode === 'secretary', statusText.slice(0, 180));
-  const noCaseText = await statusDef.execute({}, { agent: { id: 't1' } });
+    const parsedStatus = JSON.parse(statusText);
+    check('tools: execute returns JSON string with Case view', typeof statusText === 'string' && parsedStatus.ok === true
+      && parsedStatus.case?.id === created.case?.id && parsedStatus.case?.mode === 'secretary', statusText.slice(0, 180));
+    const goalDef = registered.find((definition) => definition.name === 'superagent_goal');
+    const goalText = await goalDef.execute({ action: 'get' }, { agent: { id: 'sa' } });
+    const parsedGoal = JSON.parse(goalText);
+    check('tools: superagent_goal wrapper reaches the live goal', parsedGoal.ok === true && parsedGoal.action === 'get' && parsedGoal.goal?.phase === 'active', goalText.slice(0, 180));
+    const requestDef = registered.find((definition) => definition.name === 'superagent_request_case');
+    const requestText = await requestDef.execute({ objective: '已有 Case 时再申请', targetSessionIds: ['t1'] }, { agent: { id: 'sa' } });
+    check('tools: superagent_request_case wrapper enforces the open-Case guard', JSON.parse(requestText).ok === false && JSON.parse(requestText).error === 'CASE_ACTIVE', requestText.slice(0, 180));
+    const noCaseText = await statusDef.execute({}, { agent: { id: 't1' } });
   check('tools: no-case caller gets structured error', JSON.parse(noCaseText).ok === false && JSON.parse(noCaseText).error === 'NO_CASE');
   const spawnDef = registered.find((definition) => definition.name === 'superagent_spawn');
   const spawnText = await spawnDef.execute({ title: '工具包装 worker', task: '验证工具路径' }, { agent: { id: 'sa' } });
@@ -2854,6 +2861,405 @@ function addGoal(host, sessionId, view) {
     result.ok === false && result.error === 'NOT_PARTICIPANT'
       && service.reportEligibility('t1') === undefined && service.reportEligibility(workerId) === undefined,
     JSON.stringify({ result, t1: service.reportEligibility('t1'), worker: service.reportEligibility(workerId) }));
+}
+
+// ── v0.3: SA-initiated Case requests ──────────────────────────────────────
+{
+  section('v0.3 SA-initiated Case requests');
+  const cwd = tempDir('superagent-ws-');
+  const { host, service } = makeFixture({
+    cwd,
+    sessions: [
+      { id: 'sa-req', options: { title: 'Request SA', cwd, agentPreset: 'superagent' } },
+      { id: 'sa-abort', options: { title: 'Abort SA', cwd, agentPreset: 'superagent' } },
+      { id: 'sa-other', options: { title: 'Other SA', cwd, agentPreset: 'superagent' } },
+      { id: 't-r1', options: { title: 'Request Target One', cwd } },
+      { id: 't-r2', options: { title: 'Request Target Two', cwd } },
+      { id: 't-r3', options: { title: 'Request Target Three', cwd } },
+    ],
+  });
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const waitPending = async (sessionId) => {
+    for (let index = 0; index < 100; index += 1) {
+      const found = service.requests.pendingFor(sessionId);
+      if (found !== undefined) return found;
+      await pause(10);
+    }
+    return undefined;
+  };
+
+  let result = await service.toolStatus({ id: 'sa-req' });
+  check('v0.3 request: no-Case status is discovery-only with candidates/workspaces',
+    result.ok === true && result.case === null
+      && result.candidates?.some((item) => item.sessionId === 't-r1')
+      && result.candidates?.some((item) => item.sessionId === 't-r2')
+      && !result.candidates?.some((item) => item.sessionId === 'sa-req')
+      && result.workspaces?.some((item) => item.id === 'ws-main')
+      && result.caseRequest === null,
+    JSON.stringify({ ok: result.ok, case: result.case, candidates: result.candidates?.map((c) => c.sessionId), workspaces: result.workspaces?.map((w) => w.id) }));
+
+  result = await service.toolRequestCase({ id: 't-r1' }, { objective: '不是 SA', targetSessionIds: ['t-r2'] });
+  check('v0.3 request: non-Superagent caller rejected', result.ok === false && result.error === 'NOT_SUPERAGENT', JSON.stringify(result));
+
+  result = await service.toolRequestCase({ id: 'sa-req' }, { objective: '', targetSessionIds: ['t-r1'] });
+  check('v0.3 request: empty objective rejected before a modal exists', result.ok === false && result.error === 'NO_OBJECTIVE', JSON.stringify(result));
+  result = await service.toolRequestCase({ id: 'sa-req' }, { objective: '自我委托', targetSessionIds: ['sa-req'] });
+  check('v0.3 request: SA cannot include itself as a target', result.ok === false && result.error === 'SELF_TARGET', JSON.stringify(result));
+  result = await service.toolRequestCase({ id: 'sa-req' }, { objective: '委托 SA', targetSessionIds: ['sa-other'] });
+  check('v0.3 request: another Superagent Session cannot be a target', result.ok === false && result.error === 'TARGET_SUPERAGENT', JSON.stringify(result));
+
+  const controller1 = new AbortController();
+  const pending1 = service.toolRequestCase({ id: 'sa-req' }, {
+    objective: '先做一个只读盘点，等待用户批准。',
+    constraints: '不改文件；先给方案。',
+    acceptanceCriteria: ['列出全部相关文件', '给出风险与下一步'],
+    targetSessionIds: ['t-r1'],
+    allowCreateSessions: false,
+    workerPermission: 'workspace-write',
+    reason: '需要读取目标会话和文件后才能继续。',
+  }, controller1.signal);
+  const request1 = await waitPending('sa-req');
+  check('v0.3 request: pending proposal persisted under a request id, no Case created yet',
+    request1 !== undefined && request1.status === 'pending'
+      && request1.superagentSessionId === 'sa-req'
+      && request1.payload?.targetSessionIds?.[0] === 't-r1'
+      && request1.preview?.targets?.[0]?.title === 'Request Target One'
+      && request1.preview?.reason?.includes('需要读取')
+      && service.store.list().length === 0,
+    JSON.stringify({ request: request1?.id, payload: request1?.payload, preview: request1?.preview }));
+
+  result = await service.toolStatus({ id: 'sa-req' });
+  check('v0.3 request: status exposes the pending request and candidates',
+    result.ok === true && result.case === null && result.caseRequest?.id === request1.id
+      && result.caseRequest?.objective.includes('只读盘点')
+      && result.candidates?.some((item) => item.sessionId === 't-r1'),
+    JSON.stringify({ case: result.case, caseRequest: result.caseRequest?.id }));
+  const stateWithRequest = await service.state({ sessionId: 'sa-req' });
+  const marksWithRequest = await service.marks({});
+  check('v0.3 request: state and marks mark the SA row for approval',
+    stateWithRequest.ok === true && stateWithRequest.role === 'superagent'
+      && stateWithRequest.caseRequest?.id === request1.id && stateWithRequest.case === null
+      && marksWithRequest.sessions?.['sa-req']?.caseRequest === true
+      && marksWithRequest.sessions?.['sa-req']?.caseRequestId === request1.id
+      && marksWithRequest.sessions?.['sa-req']?.isSuperagent === true,
+    JSON.stringify({ stateRequest: stateWithRequest.caseRequest?.id, mark: marksWithRequest.sessions?.['sa-req'] }));
+
+  result = await service.createCase({ superagentSessionId: 'sa-req', targetSessionIds: ['t-r1'], objective: '绕过批准', allowCreateSessions: false });
+  check('v0.3 request: direct createCase is blocked while a request is pending', result.ok === false && result.error === 'CASE_REQUEST_PENDING', JSON.stringify(result));
+  result = await service.toolRequestCase({ id: 'sa-req' }, { objective: '重复申请', targetSessionIds: ['t-r1'] });
+  check('v0.3 request: SA cannot stack a second pending request', result.ok === false && result.error === 'CASE_REQUEST_PENDING', JSON.stringify(result));
+
+  result = await service.decideCaseRequest({ requestId: request1.id, decision: 'annotate', annotation: '   ' });
+  check('v0.3 request: annotate requires a non-empty annotation and keeps the request pending',
+    result.ok === false && result.error === 'ANNOTATION_REQUIRED' && service.requests.pendingFor('sa-req')?.id === request1.id,
+    JSON.stringify(result));
+  result = await service.decideCaseRequest({ requestId: 'CR-missing', decision: 'approve' });
+  check('v0.3 request: unknown request id rejected', result.ok === false && result.error === 'CASE_REQUEST_NOT_FOUND', JSON.stringify(result));
+
+  const rejected = await service.decideCaseRequest({ requestId: request1.id, decision: 'reject', annotation: '先不做这个方向' });
+  const rejectedTool = await pending1;
+  const afterReject = await service.toolStatus({ id: 'sa-req' });
+  check('v0.3 request: reject resolves SA with the annotation and creates no Case',
+    rejected.ok === true && rejected.decision === 'reject'
+      && rejectedTool.ok === true && rejectedTool.decision === 'reject' && rejectedTool.annotation === '先不做这个方向'
+      && service.store.list().length === 0 && service.requests.pendingFor('sa-req') === undefined
+      && afterReject.ok === true && afterReject.case === null
+      && afterReject.caseRequest === null && afterReject.latestCaseRequest?.status === 'rejected'
+      && afterReject.latestCaseRequest?.annotation === '先不做这个方向',
+    JSON.stringify({ rejected, rejectedTool, latest: afterReject.latestCaseRequest }));
+  const stateAfterReject = await service.state({ sessionId: 'sa-req' });
+  check('v0.3 request: state clears the pending surface after reject', stateAfterReject.caseRequest === null, JSON.stringify(stateAfterReject.caseRequest));
+
+  const pending2 = service.toolRequestCase({ id: 'sa-req' }, {
+    objective: '修订后的目标：只读盘点并列出风险。',
+    targetSessionIds: ['t-r1', 't-r2'],
+    allowCreateSessions: false,
+    reason: '按用户批注修订。',
+  });
+  const request2 = await waitPending('sa-req');
+  const annotated = await service.decideCaseRequest({ requestId: request2.id, decision: 'annotate', annotation: '加上回滚方案' });
+  const annotatedTool = await pending2;
+  const afterAnnotate = await service.toolStatus({ id: 'sa-req' });
+  check('v0.3 request: annotate returns feedback to SA, creates no Case, and allows a revised proposal',
+    annotated.ok === true && annotated.decision === 'annotate'
+      && annotatedTool.ok === true && annotatedTool.decision === 'annotate' && annotatedTool.annotation === '加上回滚方案'
+      && service.store.list().length === 0 && service.requests.pendingFor('sa-req') === undefined
+      && afterAnnotate.caseRequest === null && afterAnnotate.latestCaseRequest?.status === 'annotated',
+    JSON.stringify({ annotated, annotatedTool, latest: afterAnnotate.latestCaseRequest }));
+
+  const pending3 = service.toolRequestCase({ id: 'sa-req' }, {
+    objective: '最终目标：完成盘点、风险与回滚方案。',
+    constraints: '不改文件',
+    acceptanceCriteria: ['列出文件', '列出风险', '给出回滚方案'],
+    targetSessionIds: ['t-r1', 't-r2'],
+    allowCreateSessions: false,
+    reason: '用户批注已纳入。',
+  });
+  const request3 = await waitPending('sa-req');
+  const approved = await service.decideCaseRequest({ requestId: request3.id, decision: 'approve', annotation: '批准，注意只读' });
+  const approvedTool = await pending3;
+  const createdCase = approved.case;
+  const storedCase = createdCase?.id ? service.store.get(createdCase.id) : undefined;
+  const afterApprove = await service.state({ sessionId: 'sa-req' });
+  const marksAfterApprove = await service.marks({});
+  check('v0.3 request: approve creates a normal active Case and starts the goal',
+    approved.ok === true && approved.decision === 'approve'
+      && approvedTool.ok === true && approvedTool.decision === 'approve' && approvedTool.case?.id === createdCase?.id
+      && createdCase?.status === 'active' && createdCase?.objective === '最终目标：完成盘点、风险与回滚方案。'
+      && storedCase?.mode === 'secretary'
+      && storedCase?.targets?.length === 2 && storedCase.targets[0].ref === 'A' && storedCase.targets[1].ref === 'B'
+      && storedCase?.acceptanceCriteria?.length === 3
+      && goalViewOf(host, 'sa-req')?.phase === 'active'
+      && service.requests.pendingFor('sa-req') === undefined
+      && afterApprove.caseRequest === null && afterApprove.case?.id === createdCase?.id
+      && marksAfterApprove.sessions?.['sa-req']?.caseRequest === false
+      && marksAfterApprove.sessions?.['sa-req']?.caseStatus === 'active',
+    JSON.stringify({ approved: approved.ok, decision: approved.decision, caseId: createdCase?.id, targets: storedCase?.targets?.map((t) => t.ref), goal: goalViewOf(host, 'sa-req')?.phase, after: afterApprove.case?.id }));
+  check('v0.3 request: approval annotation is audited on the Case and in the ledger',
+    storedCase?.audit?.some((entry) => entry.actor === 'user' && entry.action === 'case-request-annotation' && entry.details?.includes('批准，注意只读'))
+      && storedCase?.audit?.some((entry) => entry.action === 'createCase')
+      && ledgerText(service).includes('case-request-approved'),
+    JSON.stringify({ audit: storedCase?.audit?.slice(-4) }));
+  result = await service.toolRequestCase({ id: 'sa-req' }, { objective: '已有 Case 再申请', targetSessionIds: ['t-r1'] });
+  check('v0.3 request: SA with an open Case cannot request another', result.ok === false && result.error === 'CASE_ACTIVE', JSON.stringify(result));
+
+  // Abort while waiting: the proposal disappears and no Case exists.
+  const controllerAbort = new AbortController();
+  const pendingAbort = service.toolRequestCase({ id: 'sa-abort' }, { objective: '会被取消的申请', targetSessionIds: ['t-r3'], allowCreateSessions: false }, controllerAbort.signal);
+  const requestAbort = await waitPending('sa-abort');
+  controllerAbort.abort();
+  const abortedTool = await pendingAbort;
+  const afterAbort = await service.state({ sessionId: 'sa-abort' });
+  check('v0.3 request: aborting the turn removes the pending request and resolves the tool call',
+    requestAbort !== undefined && abortedTool.ok === false && abortedTool.error === 'CASE_REQUEST_ABORTED'
+      && service.requests.pendingFor('sa-abort') === undefined
+      && afterAbort.caseRequest === null && service.store.list().length === 1,
+    JSON.stringify({ abortedTool, pending: service.requests.pendingFor('sa-abort')?.id, stateRequest: afterAbort.caseRequest?.id, cases: service.store.list().length }));
+
+  // A pending request whose Superagent Session is deleted is cancelled.
+  const controllerDeleted = new AbortController();
+  const pendingDeleted = service.toolRequestCase({ id: 'sa-other' }, { objective: '会话即将被删除', targetSessionIds: ['t-r3'], allowCreateSessions: false }, controllerDeleted.signal);
+  const requestDeleted = await waitPending('sa-other');
+  const deleted = await service.noteSessionsDeleted({ sessionIds: ['sa-other'] });
+  const deletedTool = await pendingDeleted;
+  check('v0.3 request: deleting the SA Session cancels its pending proposal and waiter',
+    requestDeleted !== undefined && deleted.ok === true && deleted.cancelledRequests?.includes(requestDeleted.id)
+      && deletedTool.ok === false && deletedTool.error === 'CASE_REQUEST_CANCELLED'
+      && service.requests.pendingFor('sa-other') === undefined,
+    JSON.stringify({ deleted: deleted.cancelledRequests, deletedTool }));
+
+  // A pending request survives a Host restart (a fresh service instance; no
+  // in-memory waiter). Reject/annotate must wake the idle SA with a Host
+  // notice; approve must create the Case + goal and wake SA as well.
+  host.addSession('sa-restart', { title: 'Restart SA', cwd, agentPreset: 'superagent' });
+  host.addSession('sa-restart2', { title: 'Restart SA 2', cwd, agentPreset: 'superagent' });
+  const makeRestartHost = (sessionId) => {
+    const restartedHost = createMockHost({ cwd, workspaceTitle: 'Main Workspace' });
+    restartedHost.root.config = { autoTimers: false, watchdogMs: 0, startupReconcileMs: 0 };
+    restartedHost.addSession(sessionId, { title: 'Restart SA', cwd, agentPreset: 'superagent' });
+    restartedHost.addSession('t-r3', { title: 'Request Target Three', cwd });
+    return restartedHost;
+  };
+  const restartPending = service.toolRequestCase({ id: 'sa-restart' }, {
+    objective: '重启后仍待批示的申请', targetSessionIds: ['t-r3'], allowCreateSessions: false,
+  });
+  const restartRequest = await waitPending('sa-restart');
+  const hostAfterRestart = makeRestartHost('sa-restart');
+  const serviceAfterRestart = new SuperagentService(hostAfterRestart.root);
+  const restartReject = await serviceAfterRestart.decideCaseRequest({ requestId: restartRequest.id, decision: 'reject', annotation: '重启后拒绝' });
+  const restartWake = hostAfterRestart.calls.followup.filter((call) => call.id === 'sa-restart').at(-1);
+  check('v0.3 request: after restart, reject survives, wakes SA with a Host notice, and creates no Case',
+    restartRequest !== undefined && restartReject.ok === true && restartReject.decision === 'reject'
+      && restartReject.waiterResolved === false && restartReject.woke === true
+      && !serviceAfterRestart.store.list().some((item) => item.superagentSessionId === 'sa-restart')
+      && restartWake?.message?.source?.kind === 'superagent-case-request'
+      && restartWake?.message?.source?.decision === 'reject'
+      && restartWake?.message?.source?.kind !== 'user'
+      && String(messageText(restartWake?.message)).includes('[from=Host(Superagent)')
+      && String(messageText(restartWake?.message)).includes('重启后拒绝')
+      && ledgerText(serviceAfterRestart).includes('case-request-wake'),
+    JSON.stringify({ decision: restartReject, wake: restartWake?.message?.source, text: messageText(restartWake?.message)?.slice(0, 200) }));
+
+  const restartPending2 = service.toolRequestCase({ id: 'sa-restart2' }, {
+    objective: '重启后批准的申请', targetSessionIds: ['t-r3'], allowCreateSessions: false,
+  });
+  const restartRequest2 = await waitPending('sa-restart2');
+  const hostAfterRestart2 = makeRestartHost('sa-restart2');
+  const serviceAfterRestart2 = new SuperagentService(hostAfterRestart2.root);
+  const restartApprove = await serviceAfterRestart2.decideCaseRequest({ requestId: restartRequest2.id, decision: 'approve' });
+  const restartWake2 = hostAfterRestart2.calls.followup.filter((call) => call.id === 'sa-restart2').at(-1);
+  check('v0.3 request: after restart, approve creates the Case + goal and wakes SA with a Host notice',
+    restartRequest2 !== undefined && restartApprove.ok === true && restartApprove.decision === 'approve'
+      && restartApprove.waiterResolved === false && restartApprove.woke === true
+      && restartApprove.case?.status === 'active'
+      && serviceAfterRestart2.store.get(restartApprove.case.id)?.mode === 'secretary'
+      && goalViewOf(hostAfterRestart2, 'sa-restart2')?.phase === 'active'
+      && restartWake2?.message?.source?.kind === 'superagent-case-request'
+      && String(messageText(restartWake2?.message)).includes('[from=Host(Superagent)')
+      && String(messageText(restartWake2?.message)).includes(restartApprove.case.id),
+    JSON.stringify({ decision: restartApprove, wake: restartWake2?.message?.source, text: messageText(restartWake2?.message)?.slice(0, 240) }));
+}
+
+// ── v0.3: SA goal control ─────────────────────────────────────────────────
+{
+  section('v0.3 SA goal control');
+  const cwd = tempDir('superagent-ws-');
+  const { host, service } = makeFixture({
+    cwd,
+    sessions: [
+      { id: 'sa-goal', options: { title: 'Goal SA', cwd, agentPreset: 'superagent' } },
+      { id: 't-goal', options: { title: 'Goal Target', cwd } },
+    ],
+  });
+  const created = await service.createCase({
+    superagentSessionId: 'sa-goal', targetSessionIds: ['t-goal'],
+    objective: '原始目标', constraints: '不改线上', acceptanceCriteria: ['AC1'],
+    allowCreateSessions: false,
+  });
+  const caseId = created.case.id;
+  let result = await service.toolGoal({ id: 't-goal' }, { action: 'get' });
+  check('v0.3 goal: non-SA caller rejected', result.ok === false && result.error === 'NO_CASE', JSON.stringify(result));
+  result = await service.toolGoal({ id: 'sa-goal' }, { action: 'get' });
+  check('v0.3 goal: get returns live goal and Case status',
+    result.ok === true && result.action === 'get' && result.caseStatus === 'active'
+      && result.goal?.phase === 'active' && result.goal?.roundsStarted === 0,
+    JSON.stringify(result));
+
+  result = await service.toolGoal({ id: 'sa-goal' }, { action: 'edit', reason: '空编辑' });
+  check('v0.3 goal: edit requires objective or max_goal_rounds', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result));
+
+  result = await service.toolGoal({ id: 'sa-goal' }, { action: 'edit', objective: '细化后的执行目标', max_goal_rounds: 123456, reason: '用户要求细化' });
+  const afterEdit = service.store.get(caseId);
+  const liveGoal = goalViewOf(host, 'sa-goal');
+  check('v0.3 goal: edit changes the DSH goal objective/round ceiling but not the Case objective/criteria',
+    result.ok === true && result.action === 'edit'
+      && liveGoal?.objective?.includes('细化后的执行目标') && liveGoal?.objective?.includes('不改线上')
+      && liveGoal?.maxGoalRounds === 123456
+      && afterEdit?.objective === '原始目标' && afterEdit?.constraints === '不改线上'
+      && afterEdit?.acceptanceCriteria?.[0]?.text === 'AC1'
+      && afterEdit?.goalObjective?.includes('细化后的执行目标')
+      && afterEdit?.policy?.maxGoalRounds === 123456
+      && goalCalls(host, 'edit').some((call) => call.request?.objective?.includes('细化后的执行目标') && call.request?.maxGoalRounds === 123456)
+      && afterEdit?.audit?.some((entry) => entry.actor === 'superagent' && entry.action === 'goal-edit'),
+    JSON.stringify({ result, liveGoal, caseObjective: afterEdit?.objective, goalObjective: afterEdit?.goalObjective, calls: goalCalls(host, 'edit') }));
+
+  // Lowering below the rounds already started is refused.
+  setGoal(host, 'sa-goal', { ...goalViewOf(host, 'sa-goal'), roundsStarted: 10, maxGoalRounds: 123456 });
+  result = await service.toolGoal({ id: 'sa-goal' }, { action: 'edit', max_goal_rounds: 10 });
+  check('v0.3 goal: edit refuses a ceiling at/below rounds already started', result.ok === false && result.error === 'INVALID_ARGS', JSON.stringify(result));
+  setGoal(host, 'sa-goal', { ...goalViewOf(host, 'sa-goal'), roundsStarted: 0 });
+
+  // Editing while awaiting a delivery decision is not allowed.
+  patchCase(service, caseId, { status: 'awaiting_user', pending: { kind: 'delivery', hash: 'h', summary: 'pending delivery' } });
+  const editAwaiting = await service.toolGoal({ id: 'sa-goal' }, { action: 'edit', objective: '不应生效' });
+  const resumeAwaiting = await service.toolGoal({ id: 'sa-goal' }, { action: 'resume' });
+  check('v0.3 goal: SA cannot edit or resume past a pending delivery decision',
+    editAwaiting.ok === false && editAwaiting.error === 'AWAITING_USER'
+      && resumeAwaiting.ok === false && resumeAwaiting.error === 'AWAITING_USER'
+      && goalViewOf(host, 'sa-goal')?.objective?.includes('细化后的执行目标'),
+    JSON.stringify({ editAwaiting, resumeAwaiting }));
+  patchCase(service, caseId, { status: 'active', pending: null });
+
+  // User pause -> SA resumes the paused Case and goal on the user's request.
+  const paused = await service.pauseCase({ caseId });
+  const pausedBefore = JSON.parse(JSON.stringify(service.store.get(caseId)));
+  const resumeUserPaused = await service.toolGoal({ id: 'sa-goal' }, { action: 'resume', reason: '用户说继续' });
+  const resumedAfter = service.store.get(caseId);
+  check('v0.3 goal: resume continues a user-paused Case and re-arms its goal',
+    paused.ok === true && pausedBefore.status === 'paused' && pausedBefore.pausedReason === 'user'
+      && resumeUserPaused.ok === true && resumeUserPaused.action === 'resume' && resumeUserPaused.caseStatus === 'active'
+      && resumedAfter?.status === 'active' && resumedAfter?.pausedReason === null && resumedAfter?.pending === null
+      && goalViewOf(host, 'sa-goal')?.phase === 'active' && goalViewOf(host, 'sa-goal')?.activation === 'armed'
+      && resumedAfter?.audit?.some((entry) => entry.actor === 'superagent' && entry.action === 'goal-resume'),
+    JSON.stringify({ paused: paused.ok, resumeUserPaused, liveGoal: goalViewOf(host, 'sa-goal'), audit: resumedAfter?.audit?.slice(-3) }));
+
+  // GoalBar pause + SA edit while paused + resume; override must survive.
+  emitGoal(host, 'sa-goal', { kind: 'pause' });
+  const afterGoalBarPause = JSON.parse(JSON.stringify(service.store.get(caseId)));
+  const editPaused = await service.toolGoal({ id: 'sa-goal' }, { action: 'edit', objective: '暂停期间细化的目标' });
+  const resumeGoalBarPaused = await service.toolGoal({ id: 'sa-goal' }, { action: 'resume' });
+  check('v0.3 goal: edit works while GoalBar-paused, and resume continues the paused goal with the override',
+    afterGoalBarPause?.status === 'paused' && afterGoalBarPause?.pausedReason === 'goal_pause'
+      && editPaused.ok === true && editPaused.goal?.phase === 'paused'
+      && editPaused.goal?.objective?.includes('暂停期间细化的目标')
+      && resumeGoalBarPaused.ok === true && resumeGoalBarPaused.caseStatus === 'active'
+      && service.store.get(caseId)?.status === 'active'
+      && goalViewOf(host, 'sa-goal')?.phase === 'active'
+      && goalViewOf(host, 'sa-goal')?.objective?.includes('暂停期间细化的目标'),
+    JSON.stringify({ afterGoalBarPause: { status: afterGoalBarPause?.status, reason: afterGoalBarPause?.pausedReason }, editPaused, resumeGoalBarPaused }));
+
+  // System stall/interruption is recoverable by SA; escalation/input_required is not.
+  patchCase(service, caseId, { status: 'awaiting_user', pending: { kind: 'stalled', reason: 'no_progress', summary: 'stalled' } });
+  const resumeStalled = await service.toolGoal({ id: 'sa-goal' }, { action: 'resume', reason: '用户要求继续' });
+  check('v0.3 goal: resume clears a system stall and continues',
+    resumeStalled.ok === true && resumeStalled.caseStatus === 'active'
+      && service.store.get(caseId)?.status === 'active' && service.store.get(caseId)?.pending === null
+      && goalViewOf(host, 'sa-goal')?.phase === 'active',
+    JSON.stringify({ resumeStalled, stored: service.store.get(caseId)?.status }));
+  patchCase(service, caseId, { status: 'awaiting_user', pending: { kind: 'escalation', hash: 'esc', question: '需要用户决定', summary: 'escalation' } });
+  const resumeEscalation = await service.toolGoal({ id: 'sa-goal' }, { action: 'resume' });
+  check('v0.3 goal: resume refuses a pending escalation/question',
+    resumeEscalation.ok === false && resumeEscalation.error === 'AWAITING_USER'
+      && service.store.get(caseId)?.status === 'awaiting_user' && service.store.get(caseId)?.pending?.kind === 'escalation',
+    JSON.stringify(resumeEscalation));
+  patchCase(service, caseId, { status: 'active', pending: null });
+
+  // Goals.edit preserves GoalBar edits across internal create/recreate.
+  emitGoal(host, 'sa-goal', { kind: 'edit', objective: 'GoalBar 用户编辑的目标' });
+  const afterGoalBarEdit = service.store.get(caseId);
+  check('v0.3 goal: external GoalBar edit is recorded as the goal override without changing Case objective',
+    afterGoalBarEdit?.objective === '原始目标'
+      && afterGoalBarEdit?.goalObjective === 'GoalBar 用户编辑的目标'
+      && afterGoalBarEdit?.audit?.some((entry) => entry.actor === 'user' && entry.action === 'goal-edit'),
+    JSON.stringify({ objective: afterGoalBarEdit?.objective, goalObjective: afterGoalBarEdit?.goalObjective }));
+
+  // Terminal Case: get still works; edit/resume are refused.
+  const revoked = await service.revokeCase({ caseId });
+  const terminalGet = await service.toolGoal({ id: 'sa-goal' }, { action: 'get' });
+  const terminalEdit = await service.toolGoal({ id: 'sa-goal' }, { action: 'edit', objective: '终态修改' });
+  const terminalResume = await service.toolGoal({ id: 'sa-goal' }, { action: 'resume' });
+  check('v0.3 goal: terminal Case allows get but refuses edit/resume',
+    revoked.ok === true && terminalGet.ok === true && terminalGet.caseStatus === 'revoked'
+      && terminalEdit.ok === false && terminalEdit.error === 'CASE_FINAL'
+      && terminalResume.ok === false && terminalResume.error === 'CASE_FINAL',
+    JSON.stringify({ terminalGet, terminalEdit, terminalResume }));
+}
+
+// ── v0.3: sender attribution and reply-window classification ──────────────
+{
+  section('v0.3 sender attribution');
+  const cwd = tempDir('superagent-ws-');
+  const { service } = makeFixture({ cwd });
+  const recordsFor = (tail) => [
+    { type: 'event', event: { type: 'user/message', seq: 1, time: 1, data: { content: [{ type: 'text', text: 'SA 任务' }], source: { kind: 'agent-message', form: 'relay', senderSessionId: 'sa-x' } } } },
+    { type: 'event', event: { type: 'user/message', seq: 2, time: 2, data: { content: [{ type: 'text', text: '工作目录：C:\\ws' }], source: { kind: 'runtime-context' } } } },
+    { type: 'event', event: { type: 'user/message', seq: 3, time: 3, data: { content: [{ type: 'text', text: 'time context' }], source: { kind: 'time-context' } } } },
+    { type: 'event', event: { type: 'assistant/message', seq: 4, time: 4, data: { message: { role: 'assistant', content: [{ type: 'text', text: 'SA 任务的回答' }] } } } },
+    ...tail,
+  ];
+  service.io.history = async () => ({ records: recordsFor([]) });
+  let replyWindow = await service._repliesAfterTrigger({ superagentSessionId: 'sa-x' }, { sessionId: 't-x', awaitAfterSeq: 0 });
+  check('v0.3 sender: runtime/time-context user-role snapshots do not hide a real reply',
+    replyWindow.triggered === true && replyWindow.replies.length === 1 && replyWindow.replies[0].text === 'SA 任务的回答',
+    JSON.stringify(replyWindow));
+
+  service.io.history = async () => ({
+    records: recordsFor([
+      { type: 'event', event: { type: 'user/message', seq: 5, time: 5, data: { content: [{ type: 'text', text: '用户直接介入' }], source: { kind: 'user', rpcId: 'r1' } } } },
+      { type: 'event', event: { type: 'assistant/message', seq: 6, time: 6, data: { message: { role: 'assistant', content: [{ type: 'text', text: '回答用户，而非 SA' }] } } } },
+    ]),
+  });
+  replyWindow = await service._repliesAfterTrigger({ superagentSessionId: 'sa-x' }, { sessionId: 't-x', awaitAfterSeq: 0 });
+  check('v0.3 sender: a human message still closes the SA reply window',
+    replyWindow.triggered === true && replyWindow.replies.length === 1 && replyWindow.replies[0].text === 'SA 任务的回答',
+    JSON.stringify(replyWindow));
+
+  const outbound = await import('../lib/util.js').then((mod) => mod.formatOutboundMessage({ caseId: 'C-attr', round: 1, message: '请处理', reportHint: true }));
+  const workerTask = await import('../lib/util.js').then((mod) => mod.formatWorkerTask({ caseId: 'C-attr', objective: '目标', title: '标题', task: '任务' }));
+  check('v0.3 sender: both envelopes start with the explicit SA actor marker and distinguish the human',
+    outbound.startsWith('[from=SA(Superagent) · 非用户本人') && workerTask.startsWith('[from=SA(Superagent) · 非用户本人')
+      && outbound.includes('没有该标记的原始消息才是用户直接输入') && workerTask.includes('没有该标记的原始消息才是用户直接输入'),
+    JSON.stringify({ outbound: outbound.slice(0, 80), worker: workerTask.slice(0, 80) }));
 }
 
 // ── summary / cleanup ─────────────────────────────────────────────────────

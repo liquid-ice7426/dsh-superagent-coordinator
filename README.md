@@ -1,6 +1,6 @@
 # dsh-superagent-coordinator
 
-> 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）用的 **Superagent 秘书模式** 插件：你委托一个长期任务，SA 替你协调已有会话、按需自建工作会话，靠 DSH 原生 goal 持续推进，直到验收清单有证据、自评满意后交付给你验收。
+> 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）用的 **Superagent 秘书模式** 插件：SA 可在会话内申请发起 Case（由你在会话内批示窗口批准/拒绝/批注），也可由你在面板直接创建；SA 替你协调已有会话、按需自建工作会话，靠 DSH 原生 goal 持续推进，可在授权范围内编辑/恢复 goal，直到验收清单有证据、自评满意后交付给你验收。
 >
 > 社区插件，非 DeepSeek 官方产品，也不是官方研究原型 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 的移植或分支。本项目是**独立实现**：设计上参考过对方公开文档与架构母题（prior art），但产品方向不同——官方原型面向单个 GitHub 仓库的主动式编码代理；本插件做的是「用户代理人 + 多会话协调 + 验收交付」。
 
@@ -17,6 +17,10 @@
 - **受管会话主动回报**：用户给的已有会话（A–P）和 SA 自建的工作会话（W1–W16）在委托打开期间都会获得 `superagent_report` 工具，可随时把进展、发现、阻塞或完整结果直接发给 SA，**不设字数上限**；SA 的等待会被报告立即唤醒，`status` / `read` / `wait` 返回全文。
 - **验收驱动**：交付必须逐项覆盖验收清单、给出可核验证据（文件存在/范围、目标引文匹配、worker 报告引文等）；你负责**验收通过 / 退回修改 / 拒绝**，SA 不自动验收、不自动执行、不代答审批。
 - **长期自持**：Host 用 DSH 原生 goal 续跑 SA；支持暂停/继续/撤销、goal 看门狗、崩溃保护、启动恢复、旧案升级、会话删除联动。
+- **SA 主动申请 Case + 会话内批示窗口（v0.3）**：没有 Case 时，SA 用 `superagent_request_case` 提交方案，会话页面直接弹出批示窗口：**批准并开始 / 拒绝 / 批注修改**（批注必须填写，退回 SA 修订）。批准前不创建 Case、不授权；请求持久化在 `case-requests.json`，Host 重启后仍可批示；关掉窗口只是暂不决定。批准后沿用同一套 `createCase` 校验并启动 goal；无等待中的工具调用时，决定通过 Host 通知唤醒 SA（不是用户输入）。
+- **SA 操作原生 goal（v0.3）**：`superagent_goal` 支持 `get` / `edit` / `resume`。`edit` 只改 goal 执行文本和轮次上限（不改 Case 目标/约束/验收，不扩权）；`resume` 可恢复暂停/解除武装/阻塞的 goal、继续暂停的 Case、清理由系统产生的 stalled/interrupted；**不越过**待验收/升级/协议等用户决定，不把恢复当验收。SA 只应在用户明确要求继续时恢复用户暂停的 Case。
+- **用户 vs SA 身份区分（v0.3）**：SA 消息以 `[from=SA(Superagent) · 非用户本人 ...]` 开头，Host 决定通知以 `[from=Host(Superagent) ...]` 开头，无标记的原始消息才是用户直接输入；参与者 prompt 明确 SA/Host 消息是任务指令/上下文，不是用户审批。Host 侧按 `source.kind` 区分用户与 agent-message，并过滤 `runtime-context`/`time-context` 环境快照，避免把环境提醒当用户消息或截断回复窗口。
+- **浅色模式视觉（v0.3）**：按 DSH 的 `body[data-ds-dark-theme]` 机制提供独立 SA token 层；浅色下活行/选中行/标签/面板/浮钮/按钮都有更高的对比度与可见边框，深色保持原极光主题。
 - **两种模式**：`Superagent`（SA 秘书）与 `SA 工作会话`（SA 自建 worker；也可手动创建后作为普通用户会话参与）。
 
 ## 安装
@@ -28,7 +32,7 @@
 在装有 DSH 的终端里，用你的 profile 名替换 `<profile>`（Desktop 通常为 `desktop`，Web 通常为 `web`）：
 
 ```sh
-dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordinator#v0.2.3
+dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordinator#v0.3.0
 ```
 
 然后**完全退出并重新启动 DSH**（只刷新页面不够；Host 服务、preset、浏览器 bundle 都在启动时加载）。重启后：
@@ -41,7 +45,7 @@ dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordina
 
 ### 方式 B：Release 包 / 本地手动安装
 
-- 从 [Releases](https://github.com/liquid-ice7426/dsh-superagent-coordinator/releases) 下载 `dsh-superagent-coordinator-0.2.3.tgz`，用 `dsh plugin --profile <profile> add <本地 tgz 路径>` 安装；或
+- 从 [Releases](https://github.com/liquid-ice7426/dsh-superagent-coordinator/releases) 下载 `dsh-superagent-coordinator-0.3.0.tgz`，用 `dsh plugin --profile <profile> add <本地 tgz 路径>` 安装；或
 - 使用仓库自带的 `node tools/install-profile.mjs` 复制到目标 profile（会备份 manifest 并写 `file:` 依赖，不使用 `link:`），再用 `node tools/revert-profile.mjs` 回滚。完整步骤、备份/回滚与排障见 [INSTALL.md](INSTALL.md)。
 
 > 不要同时安装与本插件共用模式 id / 命名空间的其他 Superagent 类 bundle（例如官方研究原型或其他社区实现），可能冲突。与 `dsh-session-toolkit` 可共存（本插件只增加 Host-only 的 `sessionLinks` / `noteSessionsDeleted` 方法，供其删除流程调用）。
@@ -58,6 +62,23 @@ dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordina
 4. 在面板里看目标/worker、Goal 轮次、用量、进展和待你处理的事项；可随时暂停、继续、撤销、追加/移除参与者；
 5. SA 提交交付后，你 **验收通过 / 退回修改 / 拒绝**；退回后由**同一个 owner** 修正，SA 继续推进，而不是 SA 自己重写交付物或每次新开一个会话；
 6. 旧版（v0.1）Case 保留旧预算/TTL/审批行为，可在面板点「按新规则继续（秘书模式）」手动升级，不自动升级。
+
+### SA 主动申请 Case（v0.3 批示窗口）
+
+- 没有开放 Case 时，SA 先 `superagent_status` 查看候选会话/工作区，再 `superagent_request_case` 提交方案（目标/约束/验收/目标会话/是否允许自建 worker/工作区/权限/轮次/理由）。工具调用会**阻塞等待你的批示**；SA 会话页面自动弹出「Superagent 请求发起 Case」窗口，侧栏 SA 行/输入框下方按钮显示「待你批示」。
+- 三个选项：**批准并开始**（创建 Case + 启动 goal；备注选填）、**拒绝**（不创建 Case）、**批注修改**（不创建 Case，必须填写批注；SA 修订后重新申请）。关闭窗口（×/Esc/遮罩）只是暂不决定；同一请求不会反复自动弹出，可点浮钮重开。
+- 请求保存在 `$DSH_HOME/superagent/case-requests.json`；Host 重启后仍在。批准/拒绝/批注在没有等待中的工具调用时通过插件 source 的 Host 通知唤醒 SA；批准同时由 goal 驱动唤醒。SA 不能自行创建 Case，也不能在已有开放 Case 时再申请。
+- 自动弹窗只作用于当前选中的 SA 会话；其他会话看侧栏「待你批示」，点开 SA 会话即可。若 SA 会话被删除，其待批示请求自动取消。
+
+### 原生 goal 控制（v0.3）
+
+- `superagent_goal({action:'get'|'edit'|'resume', objective?, max_goal_rounds?, reason?})`：`get` 看实时 goal；`edit` 在 Case 目标/约束不变的前提下调整 goal 执行文本/轮次上限（新上限必须大于已开始轮次；GoalBar 用户编辑会保存为覆盖文本，内部重建保留）；`resume` 恢复 goal、继续暂停的 Case、清理系统 `stalled`/`interrupted`。
+- 边界：待验收（delivery）、待升级（escalation）、待协议（agreement/no_consensus）时不能由 SA resume；`session-deleted` 暂停的 Case 不能由 SA 恢复；不把编辑/恢复当作用户验收；每次操作写 `actor=superagent` 审计。用户暂停的 Case，SA 只应在用户明确要求“继续”时恢复。
+
+### 用户与 SA 消息身份
+
+- SA 发出的任务/协调消息以 `[from=SA(Superagent) · 非用户本人 ...]` 开头；Host 决定通知以 `[from=Host(Superagent) · 非用户本人 ...]` 开头；没有这些标记的原始消息才是用户直接输入。
+- 受管会话的 prompt 会说明：SA/Host 消息是任务指令/上下文，不能当作工具审批、权限许可或用户承诺；只有用户直接输入或面板操作才能授权/停止/改范围。Host 侧按 `source.kind` 区分 `user` 与 `agent-message`，环境快照（`runtime-context`/`time-context` 等）不会混入 `superagent_read`/`wait` 的对话转录，也不会再错误截断回复窗口。
 
 ### 主动回报 `superagent_report`
 
@@ -86,19 +107,20 @@ SA 被要求像用户侧的结果 owner：
 
 ## 工具与接口
 
-- **SA 模型工具（12）**：`superagent_status/read/send/wait/propose/record/finalize` + `superagent_plan/spawn/manage/deliver/escalate`；仅 SA preset。
-- **受管会话回报工具（1，per-Agent）**：`superagent_report`；不属于 SA 的 12 个工具，也不在 worker preset 静态列表中，由 Host 动态挂载/撤回。
-- **Remote（13，owner UI）**：`state, marks, createCase, approveAgreement, rejectAgreement, revokeCase, requestChanges, pauseCase, resumeCase, addTargets, removeParticipant, upgradeCase, createWorker`；owner 本地权限，模型不可调用。
+- **SA 模型工具（14）**：`superagent_status/read/send/wait/propose/record/finalize` + `superagent_plan/spawn/manage/deliver/escalate` + v0.3 `superagent_request_case` / `superagent_goal`；仅 SA preset。
+- **受管会话回报工具（1，per-Agent）**：`superagent_report`；不属于 SA 的 14 个工具，也不在 worker preset 静态列表中，由 Host 动态挂载/撤回。
+- **Remote（14，owner UI）**：`state, marks, createCase, decideCaseRequest, approveAgreement, rejectAgreement, revokeCase, requestChanges, pauseCase, resumeCase, addTargets, removeParticipant, upgradeCase, createWorker`；owner 本地权限，模型不可调用。
 - **Host-only 集成方法（非 Remote）**：`sessionLinks({sessionId})`、`noteSessionsDeleted({sessionIds})`，供 `dsh-session-toolkit` 删除会话时同步 Case（撤销未终态 Case、移出被删参与者、暂停进行中 Case）。
-- **状态**：`$DSH_HOME/superagent/cases.json` + `audit.jsonl`；不新增 Session 事件类型；完整契约见 [IMPLEMENTATION.md](IMPLEMENTATION.md)。
+- **状态**：`$DSH_HOME/superagent/cases.json` + `audit.jsonl` + v0.3 `case-requests.json`（待批示/已决定请求）；不新增 Session 事件类型；完整契约见 [IMPLEMENTATION.md](IMPLEMENTATION.md)。
 
 ## 安全边界与已知限制
 
 **硬边界**（实现约束，不是口头承诺）：
 
 - SA 无 shell / 文件 / 网络 / 插件 / goal / ask-user / 子代理 / 会话管理工具；只通过 Case 协调目标与自建 worker。
+- SA 不能自己创建 Case：只能 `superagent_request_case` 申请，由你在批示窗口批准；批准前不创建/不授权。`superagent_goal` 只改 goal 文本/轮次上限或恢复进度，不改 Case 目标/约束/验收/权限/工作区，不代验收，不越过待验收/升级/协议决定。
 - SA 不删除会话、不迁移/改名/停止/归档你给的会话、不改权限/preset/cwd/工作区、不代答审批、不冒充用户、不自动验收/执行。
-- 消息一律 `agent-message`（信封标注受用户委托）；目标/worker 需要审批或用户输入时自动暂停并把清单交给你；SA 不把等待/沉默当同意。
+- SA 消息一律 `agent-message`（信封带 `[from=SA(Superagent) · 非用户本人]`）；Host 决定通知用独立插件 source 和 `[from=Host(Superagent) ...]`，不是用户消息。目标/worker 需要审批或用户输入时自动暂停并把清单交给你；SA 不把等待/沉默当同意。
 - 用户给的会话只能只读/发/等；SA 只对自建 worker 有改名/停止/归档能力，不能删除。
 
 **需要你判断的边界**：
@@ -111,15 +133,19 @@ SA 被要求像用户侧的结果 owner：
 - 报告工具仅在 Agent 存活且是 open Case 参与者时可见；某些覆盖工具集的 preset 可能导致不可见（此时仍可通过最终回复 + `superagent_read` 沟通）。面板暂未新增报告列表 UI；报告存入 Case 账本与 SA 上下文。
 - `SA 工作会话` 模式也会出现在新建会话模式菜单；用户手动创建的 worker 会话按普通用户会话参与，不具 SA 自建所有权。
 - 旧案升级后旧 SA 回合历史仍在 SA 会话中，可能干扰新任务；需要干净上下文时建议新建 SA 会话/委托。
+- **批示窗口是插件自建的会话内模态**（`shell.overlay`），不是 DSH 原生 `ask_user_question` 卡片：不进入 DSH 的 pendingInput/userQuestions projection；关闭≠拒绝；自动弹出只在当前选中的 SA 会话里发生；Host 重启后待批示请求从 `case-requests.json` 恢复；无等待者时拒绝/批注通过 Host 通知唤醒 SA（真实模型后续执行仍需有凭据验证）。
+- **SA 恢复用户暂停的 Case 是软边界**：代码允许 `superagent_goal resume` 恢复 `pausedReason=user` 的 Case，由 SA persona 要求“只在用户明确要求继续时”；审计记录 `actor=superagent`。若需更强确认，后续可做成二次批示。
+- **身份区分不是模型侧独立角色**：DSH 模型历史只有 `role:user`，`source` 不传给模型；因此依赖文本信封 + 参与者 prompt + Host 不把 SA/Host 消息当审批。模型仍可能被恶意文本误导；审批/授权只走 owner Remote/面板。
+- **浅色模式**在隔离 E2E 用 `prefers-color-scheme: light` 验证（主题属性、标签/行/选中态/面板/浮钮与截图）；未在真实 desktop 的浅色设置下人工逐项验收；自定义 DSH 主题/第三方 CSS 可能影响 token。
 - 通过 `dsh plugin add` 升级/卸载后需完全重启 DSH；数据文件 `cases.json` / `audit.jsonl` 不会自动迁移/删除，升级前请自行备份。
 
 ## 验证
 
 本仓库在开发环境（DSH 0.3.0-rc.2，Windows，隔离 `DSH_HOME` + 临时 profile，**无真实模型凭据**）验证：
 
-- **离线**：`node test/run-all.mjs` → util 18/18、report-tools 4/4、host.integration 526/526、client smoke 通过（含 v0.2.3 放宽后的上限/工具描述/表单校验断言）。
-- **隔离真实页面 E2E**：`node test/host.e2e.mjs --port 51680 --results tmp/v02-e2e-v023` → **156/156 checks、0 fail、49 张截图、1 条已知 warning**（旧回归/装配 87 + v0.2 专项 69；旧流 UI `HASH_MISMATCH` 提示路径未观察到）。真实 Host 中 worker 工具表含 `superagent_report`、SA 不含；新 worker preset（4MB pruner 阈值/1MB agent-instructions）加载无 broken。首次运行发现 pruner 配置 `head+marker+tail > threshold` 导致 broken，修复后重跑通过。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
-- **未验证**：真实模型凭据下的 goal 续跑、worker 实际产出、长 wait、`superagent_report` 使用节奏、persona 是否克制不抢活、证据撰写、`workspace-write` 审批流、浅色主题、非 Windows 路径、长上下文/费用。
+- **离线**：`node test/run-all.mjs` → util 19/19、report-tools 4/4、host.integration 565/565、client smoke 通过（含 v0.3 请求/批示/goal/身份/浅色结构断言）。
+- **隔离真实页面 E2E**：`node test/host.e2e.mjs --port 51680 --results tmp/v03-e2e-final` → **167/167 checks、0 fail、58 张截图、1 条已知 warning**（旧回归/装配 87 + v0.2/v0.3 专项 80；其中 v03 专项 11 项；旧流 UI `HASH_MISMATCH` 提示路径未观察到）。v02-only 子集 80/80、0 fail、0 warning、29 张截图。真实 Host 中 worker 工具表含 `superagent_report`、SA 不含；新 worker preset（4MB pruner 阈值/1MB agent-instructions）加载无 broken。v0.3 覆盖浅色模式（暂停/活跃/选中标签、面板/浮钮与截图）与重启后 pending Case request（自动弹窗、批注/拒绝/批准）。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+- **未验证**：真实模型凭据下的 goal 续跑、worker 实际产出、长 wait、`superagent_report` 使用节奏、persona 是否克制不抢活、证据撰写；SA 是否主动申请 Case/等待批示/编辑恢复 goal、身份信封对模型的约束；`workspace-write` 审批流、真实 desktop 浅色设置人工验收、非 Windows 路径、长上下文/费用。
 
 完整验证范围、边界与未覆盖项见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。**不要**把本仓库的测试通过理解为“真实模型已完成长任务”；E2E 只验证到状态机、UI、Host 接口、工具挂载与错误路径。
 

@@ -1,20 +1,20 @@
-﻿# superagent · 实现契约（v0.2.3 秘书模式）
+# superagent · 实现契约（v0.3.0 秘书模式）
 
-> 目标：在 DSH **0.3.0-rc.2** 上交付「用户的秘书」——SA 接受长期任务，协调用户指定的会话并自建工作会话，自动续跑到验收清单有证据、自评满意，然后交付；用户可验收、退回修改或拒绝。
+> 目标：在 DSH **0.3.0-rc.2** 上交付「用户的秘书」——SA 可在会话内申请发起 Case 并等待用户批示，接受长期任务后协调用户指定的会话并自建工作会话，自动续跑到验收清单有证据、自评满意，然后交付；用户可验收、退回修改或拒绝；SA 可在授权范围内编辑/恢复原生 goal，用户与 SA 的消息身份有明确区分。
 > 设计依据：[设计提案.md](设计提案.md)、[research/06](research/06-session-lifecycle-and-ownership.md)、[research/07](research/07-long-running-autonomy.md)、[research/08](research/08-secretary-mode-design.md)。
 > 本文件是实现契约；legacy（v0.1 协商模式）仍保留，见 §10。
 
 ## 1. 包与装配
 
-- 包：`dsh-superagent-coordinator@0.2.3`（本地 bundle；展示名 **Superagent 秘书** / **Superagent secretary**）。v0.2.1 增加与 `dsh-session-toolkit` 的删除联动（Host-only `sessionLinks`/`noteSessionsDeleted`）；v0.2.2 增加受管会话主动回报、全文读取与 SA 行为规范；**v0.2.3 把 SA 改为结果 owner（资源阶梯/单 owner 端到端/直接认知工作），并激进放开成本、字数、轮次、等待与资源数量限制**。
+- 包：`dsh-superagent-coordinator@0.3.0`（本地 bundle；展示名 **Superagent 秘书** / **Superagent secretary**）。v0.2.1 增加与 `dsh-session-toolkit` 的删除联动（Host-only `sessionLinks`/`noteSessionsDeleted`）；v0.2.2 增加受管会话主动回报、全文读取与 SA 行为规范；v0.2.3 把 SA 改为结果 owner 并放开成本/长度/轮次/等待/资源限制；**v0.3.0 增加 SA 主动申请 Case（会话内批示窗口）、`superagent_goal` 原生 goal 控制、用户/SA 身份区分与浅色模式视觉**。
 - Host 服务：`ctx.superagent`（`SuperagentService`，`TypertRemoteService`，key `superagent`）。
 - 模式（preset）：
   - `superagent`（展示名 `Superagent`，order 20）：`persona`、`time-context`、`superagent-tools`、`compaction`。**不含** shell/fs/web/goal/ask-user/plugin/subagent/session-control/PTC。
   - `superagent-worker`（展示名 `SA 工作会话` / `Superagent Worker`，order 30）：`persona`、`agent-instructions`（maxBytes 1,000,000）、`time-context`、平台 shell（`tool-bash` win32 禁用 / `tool-pwsh` 非 win32 禁用）、`tool-fs`、`tool-fs-search`、`tool-jobs`、`tool-todo`、`compaction`（含 `tool-result-pruner`，v0.2.3 阈值 4,000,000/head 2,500,000/tail 1,000,000，避免大输出被 8KB 悄悄截断）。**不含** web/ask-user/goal/schedule/plugin/subagent/workflow/present/document/cordis/skill/plan/superagent-tools/session-control。
   - worker 的实际权限**不来自 preset**：由 Case policy 决定，并在首个 followup 前用 `permissionPresets.set(session, ...)` 钉定（`workspace-write` 或显式 `danger-full-access`）。
-- 浏览器模块：`lib/client.js`，1 个 Remote contribution（13 个方法），5 个 slot（dock、overlay、侧栏 leading/trailing/hover）。
-- 状态：`$DSH_HOME/superagent/cases.json`（`version: 1`，新 Case `caseVersion: 2`、`mode: "secretary"`）+ `audit.jsonl`；不新增 Session 事件类型。
-- 目标会话消息仍用 `agent-message`（`form: relay`, `senderSessionId: SA`）`followup` 投递；SA 自身由 DSH 原生 goal/round driver 自动续跑（SA preset **不挂** `tool-goal`/`command-goal`）。
+- 浏览器模块：`lib/client.js`，1 个 Remote contribution（14 个方法），5 个 slot（dock、overlay、侧栏 leading/trailing/hover）。
+- 状态：`$DSH_HOME/superagent/cases.json`（`version: 1`，新 Case `caseVersion: 2`、`mode: "secretary"`）+ `audit.jsonl` + `case-requests.json`（v0.3 待批示/已决定请求；`CaseRequestStore`）；不新增 Session 事件类型。
+- 目标会话消息仍用 `agent-message`（`form: relay`, `senderSessionId: SA`）`followup` 投递，信封以 `[from=SA(Superagent) · 非用户本人 ...]` 开头；无阻塞工具等待的批示结果以插件 source `{kind:'superagent-case-request', requestId, decision}` + `[from=Host(Superagent) ...]` 文本唤醒 SA（不是 `user` source）。SA 自身由 DSH 原生 goal/round driver 自动续跑（SA preset **不挂** `tool-goal`/`command-goal`）；SA 的 goal 操作由 Host 的 `superagent_goal` 调 `ctx.goals`。
 - 运行期可选服务：`ctx.get('goals')`、`ctx.get('agents')`、`ctx.get('permissionPresets')`、`ctx.get('tools')`、`ctx.get('systemPrompt')`；缺失时优雅失败/回滚（`AUTONOMY_UNAVAILABLE` 等）；报告工具在缺少 `tools`/`agents` 时跳过安装。`Service.init` 安装 per-Agent 报告工具、启动 1.5s 后一次 reconcile 与 15s watchdog；`this.config` 可覆盖 `startupReconcileMs`/`watchdogMs`（测试直接调 `_startupReconcile`/`_watchdogTick`，构造器不起定时器）。
 
 ## 2. Case 模型（秘书模式）
@@ -37,7 +37,8 @@
   "goal": null | { "id":"…", "revision":1, "phase":"active|paused|blocked|complete", "roundsStarted":0,
                     "maxGoalRounds":1000000, "activation":"armed|disarmed", "objective":"…" },
   "progressGoalRound": 0, "lastProgressAt": 0, "startupAttempts": 0, "lastStartupAt": 0,
-  "pausedReason": null | "user" | "goal_pause" | "goal_clear" | "crash_loop",
+  "goalObjective": null | "…", // v0.3: SA/GoalBar 编辑后的完整 goal 文本覆盖；不改 Case objective
+  "pausedReason": null | "user" | "goal_pause" | "goal_clear" | "crash_loop" | "session-deleted",
   "revision": 0,
   "revisions": [{ "revision":1, "at":0, "summary":"…", "criteria":[{ "id":"AC1", "text":"…", "status":"met|partial|unmet", "evidence":[{ "kind":"file|target-reply|worker-report|note|url", "ref":"…", "note":"…" }], "note":"…" }], "artifacts":[…], "unresolved":[…], "selfAssessment":"…", "partial": false, "hash":"…", "userDecision": null | { "decision":"approved|changes_requested|rejected", "at":0, "feedback":"…" } }],
   "feedback": [{ "at":0, "revision":1, "decision":"changes_requested|rejected", "text":"…" }],
@@ -78,7 +79,14 @@
 - `interrupted`：启动恢复失败 / 崩溃循环保护 / goal 缺失；`resumeCase` 继续。
 - legacy `agreement` / `no_consensus`：旧 approve/reject 语义，`requestChanges` 不适用。
 
-`paused` 由 `pauseCase`（`pausedReason=user`）、GoalBar pause/clear 或 crash-loop 保护产生；`resumeCase` 恢复。终态写工具拒绝，status/read 仍可查。
+`paused` 由 `pauseCase`（`pausedReason=user`）、GoalBar pause/clear、crash-loop 保护或会话删除产生；`resumeCase` 恢复（`session-deleted` 不可由 SA 恢复）。终态写工具拒绝，status/read 仍可查。
+
+**v0.3 SA 主动申请 Case（`CaseRequest`；`case-requests.json`）**
+- 记录：`{id:'CR-…', superagentSessionId, sessionTitle, status:'pending|approved|rejected|annotated|cancelled', createdAt, decidedAt?, decision?, annotation?, decisionReason?, caseId?, payload, preview}`。`payload` 是经过 `_prepareCaseRequest` 校验的 `createCase` 参数（目标/约束/验收/目标会话/allowCreate/权限/工作区/轮次）；`preview` 是批示窗口展示用的快照；历史仅保留最近 100 条已决定。
+- `superagent_status` 在无 Case 时只做发现：`{case:null, candidates, workspaces, caseRequest, latestCaseRequest?, hint}`；非 superagent 调用者仍返回 `NO_CASE`。`state` 对 superagent 加 `caseRequest`（pending 时）；`marks` 加 `caseRequest/caseRequestId`，并让仅有待批示请求的 SA 行保持可见。
+- `superagent_request_case`：要求无开放 Case、无 pending 请求、调用者为 superagent；校验与 `createCase` 同源（objective/constraints/criteria/targets/workspace/permission/maxGoalRounds/reason），但不创建 Case。持久化请求后阻塞等待 `decideCaseRequest`；同一 SA 同时只能有一个 pending。工具 signal 中止时删除 pending 请求并返回 `CASE_REQUEST_ABORTED`；SA 会话被删除时请求 `cancelled`、等待者收到 `CASE_REQUEST_CANCELLED`。`createCase` 在存在 pending 请求且不是本次批准时返回 `CASE_REQUEST_PENDING`。
+- `decideCaseRequest({requestId, decision:'approve'|'reject'|'annotate', annotation?})`：owner-only。`annotate` 必填非空批注；`approve` 调 `createCase` 并记录 `caseId`，批准备注写入 Case 审计；拒绝/批注不创建 Case。决定先写 `case-requests.json` 与 `audit.jsonl`，再唤醒等待者。若没有等待中的工具调用（Host 重启/工具已中断），用 `io.wakeWithHostNotice` 以插件 source `superagent-case-request` 和 `[from=Host(Superagent) ...]` 文本 `followup` 唤醒 SA；批准同时已由 `createCase` 建 goal。返回值带 `waiterResolved`/`woke`。
+- 已决定的请求不自动清理（除非会话删除/取消/超过历史上限）；`latestCaseRequest` 让 SA 在下一轮看到结果；无等待者时拒绝/批注不另建 Case 或伪造用户消息。
 
 **自动暂停/恢复**
 - 交付/升级/等待用户/轮次上限/无进展/撤销：先写 Case 状态再同步 goal（`pause`/`complete`/`clear`），避免 GoalBar 事件回环。
@@ -92,9 +100,10 @@
 
 所有方法均为 owner 本地权限；不新增多用户边界。请求/响应 JSON；业务错误 `{ok:false,error,message}`。Gateway 从方法签名推导参数字段，因此每个方法必须保留线上形参名（如 `async marks(request)`）。
 
-- `state({sessionId})` → `{ok, self:{sessionId,title,cwd,workspace,workspaceId?,isSuperagent}, role:'superagent'|'target'|null, case, candidates, workspaces:[{id,title,path}], now}`。候选排除自己、所有 superagent preset 会话、subagent/归档/空白/已被未结束 Case 占用者；最多 16 个用户目标（旧 Case 可能沿用其 policy 的 4）。worker 会话作为 target（只读面板）。
-- `marks(request)`（形参必须保留）→ `{ok, sessions:{id:{isSuperagent,caseId,caseStatus,mode,pendingKind,pausedReason,running,archived}}, now}`；不含正文。
+- `state({sessionId})` → `{ok, self:{sessionId,title,cwd,workspace,workspaceId?,isSuperagent}, role:'superagent'|'target'|null, case, caseRequest, candidates, workspaces:[{id,title,path}], now}`。候选排除自己、所有 superagent preset 会话、subagent/归档/空白/已被未结束 Case 占用者；最多 16 个用户目标（旧 Case 可能沿用其 policy 的 4）。worker 会话作为 target（只读面板）。`caseRequest` 仅在调用者为 superagent 且有待批示请求时为公开视图（含 preview、批注等），否则 `null`。
+- `marks(request)`（形参必须保留）→ `{ok, sessions:{id:{isSuperagent,caseId,caseStatus,mode,pendingKind,pausedReason,running,archived,caseRequest,caseRequestId}}, now}`；不含正文。
 - `createCase({superagentSessionId, objective, constraints?, acceptanceCriteria?: string[], targetSessionIds?: string[], allowCreateSessions?=true, workerPermission?='workspace-write', workerWorkspaceId?, maxGoalRounds?=1000000})`：目标 0–16；0 目标须 allowCreateSessions；objective ≤32000、constraints ≤100000；criteria 0–24 条 × 1–4000 字；maxGoalRounds 请求按 1..1e9 取整；校验 SA preset、无未结束 Case；workspace 必须存在（allowCreate 时；缺省从 SA/目标 cwd 解析，否则 `WORKER_WORKSPACE_REQUIRED`）；保存后建 goal；失败回滚并返回错误。
+- `decideCaseRequest({requestId, decision, annotation?})`：v0.3 批示决定；`approve` 创建 Case（带批准备注审计），`reject`/`annotate` 不创建；详见 §3。owner-only，模型不可调用。
 - `approveAgreement({caseId, hash})`：legacy agreement/no_consensus 旧逻辑；delivery → confirmed + goal complete + worker 归档。
 - `rejectAgreement({caseId, hash, feedback?})`：legacy 旧逻辑；delivery → rejected + goal complete + 不归档。
 - `revokeCase({caseId})`。
@@ -110,7 +119,7 @@
 - `sessionLinks({sessionId})`：只读返回 `role:'superagent'|'target'|'worker'|null`、`cases`、当前/最近 Case 的 `governed` 参与者、`participant`。
 - `noteSessionsDeleted({sessionIds})`：删除 SA 会话 → 其未终态 Case `revoked`（取消 SA/worker turn、清 goal）；删除参与者 → 从 Case 移除，active 的秘书 Case 置 `paused` + `pausedReason:'session-deleted'`；幂等；不触碰 Session 文件。
 
-## 5. 模型工具（12 个；仅 SA preset；JSON 文本返回）
+## 5. 模型工具（14 个；仅 SA preset；JSON 文本返回）
 
 **v0.2.3 SA 行为契约（persona + 工具描述，均为软约束；Host 只强制边界与字段）**：
 - **结果 owner，不是派活的项目经理**：不依赖工具的认知工作（理解、判断、归纳、比较、brief、验收、下一步决策）由 SA 直接做，不为此新开会话；工具/文件/执行工作交给 owner 会话。
@@ -121,6 +130,8 @@
 
 旧 7 个保留（名称/参数兼容；秘书模式解除任务预算）：
 - `superagent_status`：Case 状态、目标/参与者、验收标准、计划、goal 轮次、用量、pending、最近用户回答/反馈/审计；另返回**未读报告全文**（`case.reports`、`reportCount`），读后标记已读不再重复。任意状态可读。
+- `superagent_request_case`（v0.3）：无开放 Case 时申请发起；参数 `objective/constraints/acceptanceCriteria/targetSessionIds/allowCreateSessions/workerPermission/workerWorkspaceId/maxGoalRounds/reason`；先校验并持久化待批示请求，再阻塞等待用户 `approve/reject/annotate`；返回 `{ok, decision, requestId, case?, annotation?}`；取消/会话删除返回错误；同一 SA 只能一个 pending。详见 §3。
+- `superagent_goal`（v0.3）：`get` 返回实时 goal 与 Case 状态；`edit` 传 `objective` 和/或 `max_goal_rounds`，只改 DSH goal 文本/轮次上限（Case objective/constraints/验收不变；新上限必须 > 已开始轮次；`case.goalObjective` 持久化覆盖，内部重建保留）；`resume` 恢复 paused/disarmed/blocked/complete-not-delivered goal，继续 paused Case（`session-deleted` 除外），或清除系统 `stalled`/`interrupted`；`delivery/escalation/agreement` 待决不越过；每次写 `actor=superagent` 审计。
 - `superagent_read`：可见 user/assistant 文本，`limit` 1–200（默认 20），`after_seq` 可增量；读取目标/worker；**全文返回，不按字符截断**；同时返回该参与者的全部报告 `reports`；不读工具输出/附件字节。
 - `superagent_send`：秘书 active；**单条消息无插件字符上限**（legacy 仍按 4000）；向目标/worker 发 `agent-message`；`wait_ms` 0–600000；无消息/轮次/字数预算；`wait_ms` 触发 input-required 时自动暂停；成功即进度。
 - `superagent_wait`：秘书 `timeout_ms` 1000–3600000（默认 300000，legacy 默认 20000/上限 30000）；透传 `exec.signal`；等待回复；**回复全文返回（最多 200 条 assistant 记录，无字符上限）**；报告到达时立即返回 `earlyReport:true` + 报告全文并中止对目标的等待；目标 input-required 自动暂停；超时≠同意。
@@ -139,7 +150,7 @@
 
 ### 5.1 受管会话主动回报（`superagent_report`，v0.2.2）
 
-- **不加入 SA 的 12 工具，也不静态加入 worker preset**：`lib/report-tools.js` 在 `Service.init` 用 DSH 的 `AgentToolRegistry` + `ctx.tools.include` 注册，并按 Agent `set(agent, names)`；只对 open Case 参与者（你给的 A–P / SA 自建 W1–W16）可见，SA 自己与无关会话不可见。用户给定会话无需改 preset；Case 结束/参与者移出/Agent 重建时按 `reportEligibility` 重算并撤回。依赖缺失（无 `tools`/`agents`/`systemPrompt`）时跳过安装，不影响服务。
+- **不加入 SA 的 14 工具，也不静态加入 worker preset**：`lib/report-tools.js` 在 `Service.init` 用 DSH 的 `AgentToolRegistry` + `ctx.tools.include` 注册，并按 Agent `set(agent, names)`；只对 open Case 参与者（你给的 A–P / SA 自建 W1–W16）可见，SA 自己与无关会话不可见。用户给定会话无需改 preset；Case 结束/参与者移出/Agent 重建时按 `reportEligibility` 重算并撤回。依赖缺失（无 `tools`/`agents`/`systemPrompt`）时跳过安装，不影响服务。
 - 工具参数：`text`（必填，非空，**无字数上限**）、`kind`（`progress|result|blocker|note`，默认 `result`）；`host:'independent'`；输出 JSON 文本。调用 `SuperagentService.toolReport(caller, args)`，caller 必须属于 open Case 的 `targets`，否则 `NOT_PARTICIPANT`/`TOOL_CONTEXT_UNAVAILABLE`；终态 Case 拒绝。
 - 行为：
   - `toolReport` 写 `reports`（`R{n}`、完整原文、`from` ref/session/title/origin/role、`kind`、`goalRound`、`seenBySA:false`），`_markProgress`，审计 `participant:report`（`chars=<完整长度>`）。不改变 Case 状态、不计入 `usage.messagesSent`、不视作用户审批。
@@ -181,13 +192,15 @@
 
 ## 9. 浏览器 UI（`lib/client.js`）
 
-- 1 个 Remote contribution（13 方法：state, marks, createCase, approveAgreement, rejectAgreement, revokeCase, requestChanges, pauseCase, resumeCase, addTargets, removeParticipant, upgradeCase, createWorker；client 不调用 createWorker）；5 slots（`conversation.composer.dock`、`shell.overlay`、`sidebar.session.row.leading/trailing/hover`）；React + 自写 CSS/token，无 `@deepseek-ai/dsh-client-*` 导入；不读其他插件 DOM。
+- 1 个 Remote contribution（14 方法：state, marks, createCase, decideCaseRequest, approveAgreement, rejectAgreement, revokeCase, requestChanges, pauseCase, resumeCase, addTargets, removeParticipant, upgradeCase, createWorker；client 不调用 createWorker）；5 slots（`conversation.composer.dock`、`shell.overlay`、`sidebar.session.row.leading/trailing/hover`）；React + 自写 CSS/token，无 `@deepseek-ai/dsh-client-*` 导入；不读其他插件 DOM。
 - 表单：objective（≤32000）、constraints（≤100000）、acceptance（每行一条，≤24×4000）、候选用户会话（0–16）、允许 SA 自建工作会话（默认开）、工作区 select（`state.workspaces`，默认 SA workspace/cwd）、权限 select（默认 `workspace-write`；`danger-full-access` 带显式警示）。新增 `data-sa-form-acceptance`、`data-sa-allow-create`、`data-sa-worker-workspace`、`data-sa-worker-permission`、`data-sa-worker-danger-warning`；保留旧 data 属性。
 - 面板（秘书）：状态/Goal 轮次/用量（无预算/过期）；参与者分组「你给的会话」/「SA 自建工作会话」；owner 可暂停、继续、撤销（二次确认）、验收通过/退回修改/拒绝、追加用户会话、移除参与者；pending 按 kind 渲染；终态「新建委托」；旧案显示「按新规则继续（秘书模式）」按钮。
 - legacy：完整保留预算/TTL/提案/审批/拒绝/撤销 UI；`upgradeCase` 后切秘书面板，旧 proposals/审计仍可查看。
 - target/worker 只读面板（无 owner 操作）。worker 会话在侧栏不挂 Superagent 标签。
+- **v0.3 批示窗口**：`state.caseRequest` 存在时 `SuperagentPanelView` 渲染专门模态（标题「Superagent 请求发起 Case」；理由/目标/约束/验收/已有会话/allowCreate/工作区/权限/轮次 + 批注 textarea + 批准并开始/批注修改/拒绝）。`makeDock` 在观察到 pending 请求时自动 `openPanel`（每个请求 id 每次浏览器会话只自动弹一次；关闭后不反复弹，侧栏/按钮保持「待你批示」）。`decideCaseRequest` 成功关闭面板；`annotate` 空批注在客户端先拦截；`busy` 时按钮禁用。关闭 ≠ 拒绝。
+- **v0.3 浅色视觉**：`body { --sa-*: … }` + `body[data-ds-dark-theme] { --sa-*: … }` token 层（DSH 深色由 body 属性标记，浅色为缺省；自定义主题 inline token 也在 body 上）；极光渐变为浅色深色两套；活行/选中行/标签/leading/hover/浮钮/卡片/药丸/按钮/输入框/候选/返回提示使用 token；浅色空闲/终态 dim `.68`（E2E 仍 < .7），live 保持 opacity 1 与动画；选中行浅色 1.5px 实心紫描边 + 实心左条 + 行底色；卡片加 3px 极光顶条/主题边框/阴影；hover 卡保持 DSH 深色卡。`DOCK_POLL_MS=3000`（原 15s），更快发现待批示/参与者变化。
 - 标签：`markPresentation` 根据 marks 的 `mode/pendingKind/pausedReason` 计算；live = 未归档且 `running || caseStatus==='active' || caseStatus==='awaiting_user'`；`paused` 不 live；hover 文案区分「推进中/协商中」「待你验收/待你处理/待确认」「已暂停」等；选择仅静态描边；reduced-motion 关闭动画。
-- 轮询：面板 4s；marks 8s 共享 store；动作后 touch；搜索行无 trailing seat 为已知限制。
+- 轮询：面板 4s；dock 3s；marks 8s 共享 store；动作后 touch；搜索行无 trailing seat 为已知限制。
 
 ## 10. legacy（v0.1 协商模式）
 
@@ -197,8 +210,8 @@
 
 ## 11. 验证
 
-- 离线：`node test/run-all.mjs`（util 18/18、report-tools 4/4、host.integration 526/526、client smoke 通过）；覆盖 legacy、秘书 createCase/goal、工具、交付证据矩阵、worker、所有权、startup/watchdog/GoalBar、upgrade、12 工具注册、主动回报/全文读取、sessionLinks/noteSessionsDeleted 删除联动。
-- 真实页面 E2E：`node test/host.e2e.mjs --port 51640 --results tmp/v02-e2e-final`（隔离 DSH_HOME/profile，无真实凭据；旧 86 项回归 + 秘书建案/worker/交付/暂停恢复/旧案升级/指标；具体检查数见 README）。真实模型下的 goal 自动续跑、worker 首轮、persona 行为与长等待仍需在有凭据的 desktop 上手工验证（E2E 只验证到 goal 首轮/派工与 MISSING_CREDENTIAL）。
+- 离线：`node test/run-all.mjs`（util 19/19、report-tools 4/4、host.integration 565/565、client smoke 通过）；覆盖 legacy、秘书 createCase/goal、工具、交付证据矩阵、worker、所有权、startup/watchdog/GoalBar、upgrade、14 工具注册、主动回报/全文读取、sessionLinks/noteSessionsDeleted 删除联动；v0.3 新增请求生命周期/拒绝/批注/批准/中止/会话删除/重启后无等待者唤醒、goal get/edit/resume/GoalBar 暂停/ stalled/escalation 边界/终态、环境快照过滤与身份信封、客户端批示模态/自动弹出/关闭重开/批注必填/批准/浅色 CSS 断言。
+- 真实页面 E2E：`node test/host.e2e.mjs --port 51690 --results tmp/v03-e2e-new`（隔离 DSH_HOME/profile，无真实凭据；旧回归 + v0.2 专项 + v0.3 浅色模式 + 重启后 pending Case request 的自动模态/批注/拒绝/批准）；具体检查数见 `docs/v03-acceptance.md`。真实模型下的 goal 自动续跑、worker 首轮、persona 行为与长等待仍需在有凭据的 desktop 上手工验证（E2E 只验证到 goal 首轮/派工与 MISSING_CREDENTIAL）。
 - 真实桌面安装：`node tools/install-profile.mjs`（自动备份）；安装目录与项目 SHA 核对；**不重启用户 desktop**；重启后旧双写手案显示旧版并可点「按新规则继续」。
 
 ## 12. 非目标（v0.2 P0）
@@ -209,16 +222,16 @@
 
 | 文件 | 内容 |
 |---|---|
-| `lib/index.js` | Host 服务：Case/goal/worker/deliver/watchdog/startup、13 Remote、12 工具方法、审计 |
-| `lib/session-io.js` | DSH Session 边界：list/state/events/resolve/wait/send/create/rename/cancel/archive/permissions helpers |
-| `lib/store.js` `lib/util.js` | 持久化与纯函数（预算/护栏、hash、证据、ref、标题） |
-| `lib/tools.js` | 12 个 `defineTool`（仅 SA preset） |
-| `lib/report-tools.js` | per-Agent `superagent_report`：AgentToolRegistry、参与者 prompt section、Case 参与者动态挂载/撤回 |
-| `lib/client.js` | 浏览器 UI/Remote contribution/5 slots |
+| `lib/index.js` | Host 服务：Case/goal/worker/deliver/watchdog/startup、request_case/goal、14 Remote、14 工具方法、审计 |
+| `lib/session-io.js` | DSH Session 边界：list/state/events/resolve/wait/send/create/rename/cancel/archive/permissions helpers；Host 批示通知唤醒 |
+| `lib/store.js` `lib/util.js` | 持久化与纯函数（`CaseStore`、`CaseRequestStore`、预算/护栏、hash、证据、ref、标题、身份信封/转录过滤） |
+| `lib/tools.js` | 14 个 `defineTool`（仅 SA preset） |
+| `lib/report-tools.js` | per-Agent `superagent_report`：AgentToolRegistry、参与者 prompt section（含身份区分）、Case 参与者动态挂载/撤回 |
+| `lib/client.js` | 浏览器 UI/Remote contribution/5 slots；批示模态、自动弹出、浅色 token 层 |
 | `cordis.patch.yml` | SA 服务 + `preset-superagent` + `preset-superagent-worker` |
 | `test/mock-host.mjs` `test/host.integration.mjs` `test/util.test.mjs` `test/report-tools.test.mjs` | 离线 mock/集成/单测/报告工具 |
 | `test/client.smoke.mjs` | 客户端离线 smoke |
-| `test/host.e2e.mjs` | 隔离真实页面 E2E（legacy + v0.2） |
+| `test/host.e2e.mjs` | 隔离真实页面 E2E（legacy + v0.2 + v0.3 浅色/批示窗口） |
 | `tools/install-profile.mjs` `tools/revert-profile.mjs` | profile 安装/回滚 |
 | `research/06-08` | 本轮调研依据（会话生命周期、goal 自持、秘书产品设计） |
 | `README.md` `INSTALL.md` `设计提案.md` | 使用、安装、历史设计 |
@@ -232,4 +245,5 @@
 - 外部 GoalBar/编辑：仅映射 pause/clear/resume；GoalBar 对 goal 的 edit 不改 Case objective；极端竞态/旧版遗留可能需用户继续/撤销。
 - crash-loop 判定以 10 分钟 3 次启动无进展为启发式；长 wait/工具中断时恢复由 SA 下一轮重新核对。
 - 未做真正删除；归档不可逆由用户通过 DSH/工具包恢复。
-- E2E 中未覆盖真实凭据模型、浅色主题、审批流、跨平台非 Windows 路径。
+- E2E 中未覆盖真实凭据模型、审批流、跨平台非 Windows 路径；浅色模式在隔离 E2E 通过 `prefers-color-scheme: light` 切换验证（未在真实 desktop 设置下逐项人工验收）。
+- v0.3 批示窗口是插件自建模态（非 DSH 原生 Q&A），关闭/自动弹出/真实模型等待批示仍需实机观察；无等待者的拒绝/批注唤醒依赖 Host 通知（不是用户消息）；SA 自动恢复用户暂停 Case 依赖 persona 软约束；真实模型下 `superagent_goal` 的 edit/resume 语义与调用频率需实机验证。

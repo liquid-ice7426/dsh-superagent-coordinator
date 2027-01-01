@@ -76,6 +76,25 @@ test('extractTranscript only exposes user/assistant text and marks origins', () 
   assert.equal(extractTranscript(records, { superagentSessionId: 'sa', afterSeq: 1 }).length, 1);
 });
 
+test('extractTranscript drops environment snapshots and keeps human/agent input', () => {
+  const records = [
+    { type: 'event', event: { type: 'user/message', seq: 1, time: 1, data: { content: [{ type: 'text', text: '工作目录：C:\\ws' }], source: { kind: 'runtime-context' } } } },
+    { type: 'event', event: { type: 'user/message', seq: 2, time: 2, data: { content: [{ type: 'text', text: '现在是 10:00' }], source: { kind: 'time-context' } } } },
+    { type: 'event', event: { type: 'user/message', seq: 3, time: 3, data: { content: [{ type: 'text', text: '用户直接提问' }], source: { kind: 'user', rpcId: 'r1' } } } },
+    { type: 'event', event: { type: 'user/message', seq: 4, time: 4, data: { content: [{ type: 'text', text: 'SA 委派消息' }], source: { kind: 'agent-message', form: 'relay', senderSessionId: 'sa' } } } },
+    { type: 'event', event: { type: 'user/message', seq: 5, time: 5, data: { content: [{ type: 'text', text: '其他 agent 消息' }], source: { kind: 'agent-message', form: 'relay', senderSessionId: 'other' } } } },
+    { type: 'event', event: { type: 'user/message', seq: 6, time: 6, data: { content: [{ type: 'text', text: 'goal 轮次' }], source: { kind: 'goal', goalId: 'g1', revision: 1, round: 1 } } } },
+    { type: 'event', event: { type: 'user/message', seq: 7, time: 7, data: { content: [{ type: 'text', text: '团队消息' }], source: { kind: 'team-message', senderSessionId: 'teammate' } } } },
+  ];
+  const transcript = extractTranscript(records, { superagentSessionId: 'sa' });
+  assert.deepEqual(transcript.map((item) => [item.seq, item.from, item.text]), [
+    [3, 'user', '用户直接提问'],
+    [4, 'superagent', 'SA 委派消息'],
+    [5, 'agent', '其他 agent 消息'],
+    [7, 'agent', '团队消息'],
+  ]);
+});
+
 test('boundMessages keeps newest messages under both budgets', () => {
   const messages = [
     { seq: 1, role: 'user', text: 'old' },
@@ -134,6 +153,7 @@ test('outbound envelope identifies delegation and proposal tokens', () => {
     caseId: 'C-1', round: 2, message: '  please decide  ', proposalId: 'P-2', conditions: 'no schema change',
   });
   assert.match(text, /Case C-1/);
+  assert.match(text, /^\[from=SA\(Superagent\) · 非用户本人 · Case C-1/);
   assert.match(text, /第 2 轮/);
   assert.match(text, /please decide/);
   assert.match(text, /条件 \/ 约束：no schema change/);
@@ -141,6 +161,7 @@ test('outbound envelope identifies delegation and proposal tokens', () => {
   assert.match(text, /REJECT P-2: <理由>/);
   assert.match(text, /COUNTER P-2: <反提案>/);
   assert.match(text, /不是用户本人直接输入/);
+  assert.match(text, /没有该标记的原始消息才是用户直接输入/);
   assert.doesNotMatch(text, /\buser\/message\b/);
 });
 
@@ -304,12 +325,13 @@ test('formatWorkerTask identifies SA delegation and never asks for negotiation t
     title: '核查回滚脚本',
     task: '确认脚本存在并给出结论。',
   });
-  assert.match(text, /\[Superagent · Case C-9 · SA 委派的工作会话 · 受用户委托\]/);
+  assert.match(text, /\[from=SA\(Superagent\) · 非用户本人 · Case C-9 · SA 委派的工作会话 · 受用户委托\]/);
   assert.match(text, /任务标题：核查回滚脚本/);
   assert.match(text, /Case 目标：调研回滚方案/);
   assert.match(text, /约束 \/ 不可谈项：不得改线上/);
   assert.match(text, /任务：\n确认脚本存在并给出结论。/);
   assert.match(text, /不要询问用户/);
+  assert.match(text, /没有该标记的原始消息才是用户直接输入/);
   assert.match(text, /Superagent/);
   assert.doesNotMatch(text, /ACCEPT P-\d+/);
   assert.doesNotMatch(text, /REJECT P-\d+/);

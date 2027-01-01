@@ -4,7 +4,7 @@
 `$DSH_HOME/profiles/desktop`（或 `~/.dsh/profiles/desktop`）。**手工安装到 desktop 前先备份并完全重启 DSH**。
 隔离测试始终用 `--profile <临时目录>` 并设置独立的 `DSH_HOME`。
 
-> 普通用户优先用官方 `dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordinator#v0.2.2`；
+> 普通用户优先用官方 `dsh plugin --profile <profile> add github:liquid-ice7426/dsh-superagent-coordinator#v0.3.0`；
 > 这些脚本是离线/手动安装与回滚的备用路径（例如 GitHub 不可达或需要精确控制复制内容时）。
 
 ## 文件

@@ -82,9 +82,12 @@ const V02 = {
   input: 'V02 input required',
   stalled: 'V02 stalled',
   interrupted: 'V02 interrupted',
-  legacyActive: 'V02 legacy active',
-  legacyExpired: 'V02 legacy expired',
-};
+    legacyActive: 'V02 legacy active',
+    legacyExpired: 'V02 legacy expired',
+    reqApprove: 'V02 case request approve',
+    reqReject: 'V02 case request reject',
+    reqAnnotate: 'V02 case request annotate',
+  };
 const V02_SCREENSHOT_PREFIX = 'v02-';
 
 function stampNow() {
@@ -971,6 +974,11 @@ async function collectTagDiagnostics(label) {
     };
     const styleNodes = [...document.querySelectorAll('style')].filter((node) => (node.textContent || '').includes('sa-tabTag'));
     return {
+      theme: {
+        dark: document.body.hasAttribute('data-ds-dark-theme'),
+        source: document.documentElement.dataset.dsThemeSource ?? null,
+        colorScheme: getComputedStyle(document.documentElement).colorScheme ?? null,
+      },
       rowCount: rows.length,
       rows: rows.map(describe),
       tagCount: document.querySelectorAll('[data-sa-superagent-tag]').length,
@@ -3145,6 +3153,16 @@ async function runV02PhaseA(port) {
       .every((key) => typeof notes.v02.coordinators[key] === 'string'),
     JSON.stringify(notes.v02.coordinators));
 
+  // v0.3 SA-initiated Case request sessions. They stay idle/no-Case in Phase A
+  // and receive seeded pending requests before Phase C, so the approval modal
+  // exercises the restart-persistence path (no in-memory tool waiter).
+  await createV02Coordinator(V02.reqApprove, 'reqApprove');
+  await createV02Coordinator(V02.reqReject, 'reqReject');
+  await createV02Coordinator(V02.reqAnnotate, 'reqAnnotate');
+  addCheck('v03 run A: Case-request coordinator sessions created (no Case yet)',
+    ['reqApprove', 'reqReject', 'reqAnnotate'].every((key) => typeof notes.v02.coordinators[key] === 'string'),
+    JSON.stringify({ reqApprove: notes.v02.coordinators.reqApprove, reqReject: notes.v02.coordinators.reqReject, reqAnnotate: notes.v02.coordinators.reqAnnotate }));
+
   // ── D1: real UI secretary Case with 0 targets + allowCreate + workspace-write.
   await createV02Coordinator(V02.d1, 'd1');
   const d1Id = notes.v02.coordinators.d1;
@@ -3238,6 +3256,45 @@ async function runV02PhaseA(port) {
   await page.screenshot('v02-04-paused-panel');
   await page.screenshotSidebar('v02-04b-paused-sidebar');
 
+  // ── v0.3 light-mode visual pass: paused idle row, then live selected row.
+  // DSH marks light by the absence of body[data-ds-dark-theme]; with the
+  // default "system" preference, CDP's prefers-color-scheme flips the palette.
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await sleep(900);
+  const lightPausedDiag = await collectTagDiagnostics('v02-light-paused');
+  const lightPausedRow = lightPausedDiag.dom.rows.find((row) => row.key === `session:${d1Id}`) ?? null;
+  const lightPausedSurfaces = await page.evaluate(`(() => {
+    const card = document.querySelector('.sa-card');
+    const dock = document.querySelector('[data-sa-open]');
+    const cardStyle = card ? getComputedStyle(card) : null;
+    const dockStyle = dock ? getComputedStyle(dock) : null;
+    return {
+      themeDark: document.body.hasAttribute('data-ds-dark-theme'),
+      themeSource: document.documentElement.dataset.dsThemeSource ?? null,
+      cardBorderWidth: cardStyle ? cardStyle.borderTopWidth : null,
+      cardBorderColor: cardStyle ? cardStyle.borderTopColor : null,
+      cardShadow: cardStyle ? cardStyle.boxShadow : null,
+      dockBorderColor: dockStyle ? dockStyle.borderTopColor : null,
+      dockBackground: dockStyle ? dockStyle.backgroundColor : null,
+    };
+  })()`);
+  notes.v02.lightPaused = { theme: lightPausedDiag.dom.theme, row: lightPausedRow, surfaces: lightPausedSurfaces };
+  addCheck('v03 light: light palette active; paused idle tag dim (<.7), static, and panel/dock keep visible borders',
+    lightPausedDiag.dom.theme?.dark === false
+      && lightPausedRow !== null
+      && lightPausedRow.ariaSelected === 'true'
+      && lightPausedRow.tagAnimation === 'none'
+      && lightPausedRow.rowAnimation === 'none'
+      && Number(lightPausedRow.tagOpacity) < 0.7
+      && lightPausedSurfaces.cardBorderWidth !== '0px'
+      && lightPausedSurfaces.cardBorderColor !== 'rgba(0, 0, 0, 0)'
+      && lightPausedSurfaces.cardShadow !== 'none'
+      && lightPausedSurfaces.dockBorderColor !== 'rgba(0, 0, 0, 0)'
+      && lightPausedSurfaces.dockBackground !== 'rgba(0, 0, 0, 0)',
+    JSON.stringify({ theme: lightPausedDiag.dom.theme, pausedRow: lightPausedRow, surfaces: lightPausedSurfaces }));
+  await page.screenshot('v02-04c-paused-light');
+  await page.screenshotSidebar('v02-04d-paused-light-sidebar');
+
   // Resume via the real button: active + goal present + live tag again.
   const resumeClicked = await clickSelectorNow('[data-sa-resume]');
   addCheck('v02 resume: resume button clicked from paused panel', resumeClicked.clicked, JSON.stringify(resumeClicked));
@@ -3270,6 +3327,26 @@ async function runV02PhaseA(port) {
         rowAnimation: resumedTagState.row?.rowAnimation,
       },
     }));
+  const lightLiveDiag = await collectTagDiagnostics('v02-light-resumed');
+  const lightLiveRow = lightLiveDiag.dom.rows.find((row) => row.key === `session:${d1Id}`) ?? null;
+  notes.v02.lightLive = { theme: lightLiveDiag.dom.theme, row: lightLiveRow };
+  addCheck('v03 light: live selected SA row keeps aurora wash, solid outline/bar and animations',
+    lightLiveDiag.dom.theme?.dark === false
+      && lightLiveRow !== null
+      && lightLiveRow.live === 'true'
+      && lightLiveRow.ariaSelected === 'true'
+      && Number(lightLiveRow.tagOpacity) >= 0.99
+      && lightLiveRow.tagAnimation !== 'none'
+      && lightLiveRow.rowAnimation !== 'none'
+      && lightLiveRow.rowOutlineStyle !== 'none'
+      && lightLiveRow.rowBackgroundImage !== 'none'
+      && /rgb|rgba/.test(lightLiveRow.rowBoxShadow ?? ''),
+    JSON.stringify({ theme: lightLiveDiag.dom.theme, liveRow: lightLiveRow }));
+  await page.screenshot('v02-05c-resumed-light');
+  await page.screenshotSidebar('v02-05d-resumed-light-sidebar');
+  // Restore the environment default (system) before the remaining dark pass.
+  await page.send('Emulation.setEmulatedMedia', { features: [] });
+  await sleep(700);
   await page.screenshot('v02-05-resumed-panel');
   await page.screenshotSidebar('v02-05b-resumed-sidebar');
 
@@ -3573,6 +3650,60 @@ async function seedV02Rev2() {
     caseIds: { d1: d1CaseId, d2: notes.v02.d2CaseId, esc: notes.v02.seed.escId },
     case: d1Case,
   });
+
+  // v0.3: pending SA-initiated Case requests, written while the Host is down
+  // so the next phase opens with durable requests and no in-memory waiter.
+  const suffix = STAMP.replace(/[^0-9A-Za-z]/g, '');
+  const workspaceId = d1Case.workerWorkspaceId ?? d1Case.policy?.workerWorkspaceId ?? '';
+  const workspaceTitle = d1Case.policy?.workerWorkspaceTitle ?? (workspaceId === '' ? null : workspaceId);
+  const requestSpecs = [
+    { key: 'reqApprove', decision: 'approve', objective: 'V03 申请批准：只读盘点并列出风险', reason: '需要读取文件并整理风险，请批准只读委托。' },
+    { key: 'reqReject', decision: 'reject', objective: 'V03 申请拒绝：整理发布检查清单', reason: '需要检查发布配置并给出清单。' },
+    { key: 'reqAnnotate', decision: 'annotate', objective: 'V03 申请批注：补充回滚验证', reason: '需要验证回滚步骤并记录证据。' },
+  ];
+  const requests = {};
+  const requestNotes = {};
+  for (const [index, spec] of requestSpecs.entries()) {
+    const sessionId = notes.v02.coordinators[spec.key];
+    const id = `CR-V02-${spec.key}-${suffix}`;
+    const acceptanceCriteria = ['列出相关文件与风险', '给出下一步建议'];
+    const constraints = '只读盘点；不修改真实文件；不代替用户承诺';
+    const payload = {
+      objective: spec.objective,
+      constraints,
+      acceptanceCriteria,
+      targetSessionIds: [],
+      allowCreateSessions: true,
+      workerPermission: 'workspace-write',
+      ...(workspaceId === '' ? {} : { workerWorkspaceId: workspaceId }),
+      maxGoalRounds: 100,
+    };
+    requests[id] = {
+      id,
+      superagentSessionId: sessionId,
+      sessionTitle: V02[spec.key],
+      status: 'pending',
+      createdAt: now + index + 1,
+      payload,
+      preview: {
+        objective: spec.objective,
+        constraints,
+        acceptanceCriteria,
+        targets: [],
+        allowCreateSessions: true,
+        workerPermission: 'workspace-write',
+        workerWorkspaceId: workspaceId === '' ? null : workspaceId,
+        workerWorkspaceTitle: workspaceTitle,
+        maxGoalRounds: 100,
+        reason: spec.reason,
+      },
+    };
+    requestNotes[spec.key] = { id, sessionId, title: V02[spec.key], decision: spec.decision, objective: spec.objective };
+  }
+  const requestsFile = join(v02Home, 'superagent', 'case-requests.json');
+  writeFileSync(requestsFile, `${JSON.stringify({ version: 1, requests }, null, 2)}\n`, 'utf8');
+  notes.v02.requests = requestNotes;
+  saveJson(join(resultsDir, 'v02-seeded-case-requests.json'), { requestNotes, requests });
 }
 
 async function resumeV02Pending({ caseId, sessionId, kind, key, answer, expected, screenshot, label }) {
@@ -4246,6 +4377,177 @@ async function runV02PhaseC(port) {
       tagOpacity: d2FinalTag.row?.tagOpacity,
     }));
   await page.screenshot('v02-18-rejected-no-archive');
+
+  // ── v0.3: SA-initiated Case request modal (seeded pending requests, host restart) ──
+  const readRequestsFile = () => {
+    try {
+      return JSON.parse(readFileSync(join(v02Home, 'superagent', 'case-requests.json'), 'utf8')).requests ?? {};
+    } catch {
+      return {};
+    }
+  };
+  const waitRequestStatus = async (requestId, expected, timeoutMs = 15000) => {
+    const deadline = Date.now() + timeoutMs;
+    let last;
+    while (Date.now() < deadline) {
+      last = readRequestsFile()[requestId];
+      if (last?.status === expected) return last;
+      await sleep(250);
+    }
+    throw new Error(`request ${requestId} did not become ${expected}: ${JSON.stringify(last)}`);
+  };
+  const waitCaseForSession = async (sessionId, timeoutMs = 20000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const data = await readV02Cases();
+      const found = Object.values(data?.cases ?? {}).find((item) => item.superagentSessionId === sessionId);
+      if (found !== undefined) return found;
+      await sleep(300);
+    }
+    throw new Error(`no Case appeared for request session ${sessionId}`);
+  };
+  const setCaseRequestAnnotation = async (text) => {
+    const ok = await page.evaluate(`(() => {
+      const el = document.querySelector('[data-sa-case-request-annotation]');
+      if (!el) return false;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(el, ${JSON.stringify(text)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await sleep(300);
+    return ok;
+  };
+  const openSeededRequest = async (request) => {
+    await selectSessionById(request.sessionId);
+    await page.waitFor(`case request ${request.id}`, `document.querySelector('[data-sa-case-request="${request.id}"]') !== null`, 20000);
+    await sleep(700);
+    return page.evaluate(`(() => {
+      const root = document.querySelector('[data-sa-case-request]');
+      const overlay = document.querySelector('[data-sa-overlay]');
+      const dock = document.querySelector('[data-sa-open]');
+      return {
+        requestId: root?.getAttribute('data-sa-case-request') ?? null,
+        title: overlay?.querySelector('#sa-panel-title')?.innerText?.trim() ?? '',
+        text: (root?.innerText ?? '').slice(0, 2600),
+        hasApprove: root?.querySelector('[data-sa-case-request-approve]') !== null,
+        hasAnnotate: root?.querySelector('[data-sa-case-request-annotate]') !== null,
+        hasReject: root?.querySelector('[data-sa-case-request-reject]') !== null,
+        hasAnnotation: root?.querySelector('[data-sa-case-request-annotation]') !== null,
+        dockAttention: dock?.getAttribute('data-sa-attention') ?? null,
+        dockRequest: dock?.getAttribute('data-sa-has-case-request') ?? null,
+        panelOpen: overlay !== null,
+      };
+    })()`);
+  };
+
+  const reqAnnotate = notes.v02.requests.reqAnnotate;
+  let requestFacts = await openSeededRequest(reqAnnotate);
+  notes.v02.requestAnnotateFacts = requestFacts;
+  addCheck('v03 request modal: selecting the SA session auto-opens the approval modal (no live waiter after restart)',
+    requestFacts.requestId === reqAnnotate.id
+      && requestFacts.panelOpen === true
+      && requestFacts.title.includes('Superagent 请求发起 Case')
+      && requestFacts.hasApprove && requestFacts.hasAnnotate && requestFacts.hasReject && requestFacts.hasAnnotation
+      && requestFacts.dockAttention === 'true' && requestFacts.dockRequest === 'true'
+      && requestFacts.text.includes('V03 申请批注：补充回滚验证')
+      && requestFacts.text.includes('需要验证回滚步骤并记录证据')
+      && requestFacts.text.includes('未选择已有会话'),
+    JSON.stringify(requestFacts));
+  await page.screenshot('v03-01-request-modal-annotate');
+  await clickSelectorNow('[data-sa-case-request-annotate]');
+  await sleep(400);
+  const emptyAnnotation = await page.evaluate(`(() => {
+    const overlay = document.querySelector('[data-sa-overlay]');
+    return { text: (overlay?.innerText ?? '').slice(0, 1600), stillOpen: overlay !== null };
+  })()`);
+  addCheck('v03 request modal: annotate without text is rejected client-side and stays open',
+    emptyAnnotation.stillOpen === true && /请填写批注/.test(emptyAnnotation.text),
+    JSON.stringify(emptyAnnotation));
+  await setCaseRequestAnnotation('请补充回滚步骤和验证证据');
+  await clickSelectorNow('[data-sa-case-request-annotate]');
+  await page.waitFor('request modal closed after annotate', `document.querySelector('[data-sa-case-request]') === null`, 15000);
+  const annotatedRecord = await waitRequestStatus(reqAnnotate.id, 'annotated');
+  await sleep(500);
+  const annotatedCases = await readV02Cases();
+  const annotatedCase = Object.values(annotatedCases?.cases ?? {}).find((item) => item.superagentSessionId === reqAnnotate.sessionId);
+  addCheck('v03 request modal: annotate records feedback for SA and creates no Case',
+    annotatedRecord.status === 'annotated'
+      && annotatedRecord.annotation === '请补充回滚步骤和验证证据'
+      && annotatedCase === undefined,
+    JSON.stringify({ annotatedRecord, annotatedCase: annotatedCase?.id ?? null }));
+  await page.screenshot('v03-02-request-annotated');
+
+  const reqReject = notes.v02.requests.reqReject;
+  requestFacts = await openSeededRequest(reqReject);
+  notes.v02.requestRejectFacts = requestFacts;
+  addCheck('v03 request modal: reject request opens with all three decisions',
+    requestFacts.requestId === reqReject.id && requestFacts.panelOpen === true
+      && requestFacts.hasApprove && requestFacts.hasAnnotate && requestFacts.hasReject
+      && requestFacts.text.includes('V03 申请拒绝：整理发布检查清单'),
+    JSON.stringify(requestFacts));
+  await setCaseRequestAnnotation('这个方向暂不启动');
+  await clickSelectorNow('[data-sa-case-request-reject]');
+  await page.waitFor('request modal closed after reject', `document.querySelector('[data-sa-case-request]') === null`, 15000);
+  const rejectedRecord = await waitRequestStatus(reqReject.id, 'rejected');
+  await sleep(500);
+  const rejectedCases = await readV02Cases();
+  const rejectedCase = Object.values(rejectedCases?.cases ?? {}).find((item) => item.superagentSessionId === reqReject.sessionId);
+  addCheck('v03 request modal: reject records the user decision and creates no Case',
+    rejectedRecord.status === 'rejected'
+      && rejectedRecord.annotation === '这个方向暂不启动'
+      && rejectedCase === undefined,
+    JSON.stringify({ rejectedRecord, rejectedCase: rejectedCase?.id ?? null }));
+  await page.screenshot('v03-03-request-rejected');
+
+  const reqApprove = notes.v02.requests.reqApprove;
+  requestFacts = await openSeededRequest(reqApprove);
+  notes.v02.requestApproveFacts = requestFacts;
+  addCheck('v03 request modal: approve request opens with all three decisions + proposal details',
+    requestFacts.requestId === reqApprove.id && requestFacts.panelOpen === true
+      && requestFacts.hasApprove && requestFacts.hasAnnotate && requestFacts.hasReject
+      && requestFacts.text.includes('V03 申请批准：只读盘点并列出风险')
+      && requestFacts.text.includes('需要读取文件并整理风险，请批准只读委托。')
+      && requestFacts.text.includes('列出相关文件与风险')
+      && requestFacts.dockAttention === 'true',
+    JSON.stringify(requestFacts));
+  await page.screenshot('v03-04-request-modal-approve');
+  await clickSelectorNow('[data-sa-case-request-approve]');
+  await page.waitFor('request modal closed after approve', `document.querySelector('[data-sa-case-request]') === null`, 15000);
+  const approvedRecord = await waitRequestStatus(reqApprove.id, 'approved');
+  const approvedCase = await waitCaseForSession(reqApprove.sessionId, 20000);
+  await sleep(700);
+  const approvedCaseFresh = (await readV02Cases()).cases[approvedCase.id] ?? approvedCase;
+  addCheck('v03 request modal: approve creates an active secretary Case + DSH goal from the proposal',
+    approvedRecord.status === 'approved'
+      && approvedRecord.caseId === approvedCase.id
+      && approvedCaseFresh.status === 'active'
+      && approvedCaseFresh.mode === 'secretary'
+      && approvedCaseFresh.objective === 'V03 申请批准：只读盘点并列出风险'
+      && approvedCaseFresh.targets?.length === 0
+      && approvedCaseFresh.policy?.allowCreateSessions === true
+      && approvedCaseFresh.acceptanceCriteria?.length === 2
+      && approvedCaseFresh.goal !== null
+      && (approvedCaseFresh.audit ?? []).some((entry) => entry.action === 'createCase')
+      && (approvedCaseFresh.audit ?? []).some((entry) => entry.action === 'goal-create'),
+    JSON.stringify({
+      approvedRecord, caseId: approvedCase.id, status: approvedCaseFresh.status,
+      objective: approvedCaseFresh.objective, targets: approvedCaseFresh.targets?.length,
+      allowCreate: approvedCaseFresh.policy?.allowCreateSessions,
+      goal: approvedCaseFresh.goal, audit: (approvedCaseFresh.audit ?? []).slice(-5).map((entry) => `${entry.actor}:${entry.action}`),
+    }));
+  await page.screenshot('v03-05-request-approved-case');
+  const revokeRequested = await rpcValue('superagent/revokeCase', { caseId: approvedCaseFresh.id });
+  const revokedRequestCase = await waitForV02Case(
+    approvedCaseFresh.id,
+    (value) => value.status === 'revoked' && value.pending === null,
+    'v03 request approved case revoked',
+    20000,
+  );
+  addCheck('v03 request modal: approved Case can be revoked normally afterward',
+    revokeRequested.value?.ok === true && revokedRequestCase.status === 'revoked',
+    JSON.stringify({ revoke: revokeRequested.value ?? revokeRequested.envelope, status: revokedRequestCase.status }));
 
   const consoleC = await v02ConsoleCheck('consoleV02C', 'v02 console (C)');
   notes.v02.consoleC = consoleC;
